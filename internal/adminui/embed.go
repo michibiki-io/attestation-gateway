@@ -81,6 +81,7 @@ func ServeDashboard(w http.ResponseWriter, r *http.Request, base string) {
 	}
 	if name == "config.js" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, "window.TACG_ADMIN = { apiBasePath: %q, dashboardBasePath: %q };", base+"/api/v1", base)
 		return
 	}
@@ -96,5 +97,6 @@ func ServeDashboard(w http.ResponseWriter, r *http.Request, base string) {
 	if contentType := mime.TypeByExtension(path.Ext(name)); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}
+	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

@@ -279,3 +279,25 @@ func TestActualRedisMixedPaths(t *testing.T) {
 		t.Fatal("unavailable store changed newer token")
 	}
 }
+
+func TestDashboardThroughGateway(t *testing.T) {
+	env := testEnv(t)
+	env["ADMIN_DASHBOARD_ENABLED"] = "true"
+	env["ADMIN_PROXY_CIDRS"] = "192.0.2.0/24"
+	g := testGateway(t, fromEnv(t, env), &testProvider{}, nil, nil)
+	router := g.Handler(nil)
+	for _, path := range []string{"/attestation/admin/", "/attestation/admin/config.js"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, request)
+		if w.Code != 401 {
+			t.Fatalf("anonymous request: %d", w.Code)
+		}
+		request.Header.Set("X-Forwarded-User", "fixture-admin")
+		w = httptest.NewRecorder()
+		router.ServeHTTP(w, request)
+		if w.Code != 200 || w.Body.Len() == 0 {
+			t.Fatalf("authorized asset %s: %d", path, w.Code)
+		}
+	}
+}
