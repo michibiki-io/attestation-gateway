@@ -6,8 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit"
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/config"
+	"github.com/michibiki-io/attestation-gateway/internal/audit"
+	"github.com/michibiki-io/attestation-gateway/internal/config"
 )
 
 type Identity struct {

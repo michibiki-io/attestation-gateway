@@ -1,0 +1,65 @@
+name: Deploy verified Attestation Gateway
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        required: true
+      release_tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attestation-deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
+      - name: Render, verify and apply the exact deployment manifest
+        env:
+          ATTESTATION_CLUSTER: ${{ vars.ATTESTATION_CLUSTER }}
+          ATTESTATION_NAMESPACE: ${{ vars.ATTESTATION_NAMESPACE }}
+          ATTESTATION_REGISTRY: ${{ vars.ATTESTATION_REGISTRY }}
+          ATTESTATION_VALUES: ${{ secrets.ATTESTATION_HELM_VALUES }}
+          ATTESTATION_MIDDLEWARE: ${{ vars.ATTESTATION_MIDDLEWARE }}
+          ATTESTATION_STAGING: ${{ vars.ATTESTATION_STAGING }}
+          ATTESTATION_KUBECONFIG: ${{ secrets.ATTESTATION_KUBECONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$RELEASE_TAG" --pattern attestation-image.json --dir "$work"
+          jq -e --arg tag "$RELEASE_TAG" '.tag == $tag' "$work/attestation-image.json" >/dev/null
+          digest=$(jq -er .digest "$work/attestation-image.json")
+          image=$(jq -er '.image | split("@")[0]' "$work/attestation-image.json")
+          printf '%s' "$ATTESTATION_KUBECONFIG" > "$work/kubeconfig"
+          export KUBECONFIG="$work/kubeconfig"
+          test "$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')" = "$ATTESTATION_CLUSTER"
+          printf '%s' "$ATTESTATION_REGISTRY" > "$work/registry.json"
+          printf '%s' "$ATTESTATION_VALUES" > "$work/values.yaml"
+          printf '%s' "$ATTESTATION_STAGING" > "$work/staging.json"
+          helm template attestation-gateway deploy/chart --namespace "$ATTESTATION_NAMESPACE" -f "$work/values.yaml" \
+            --set-string "image.repository=$image" --set-string "image.digest=$digest" > "$work/manifest.yaml"
+          if [[ -n "$ATTESTATION_MIDDLEWARE" ]]; then printf '\n---\n%s\n' "$ATTESTATION_MIDDLEWARE" >> "$work/manifest.yaml"; fi
+          python3 -m pip install --quiet PyYAML==6.0.3
+          python3 scripts/release/verify-deployment.py --cluster "$ATTESTATION_CLUSTER" --namespace "$ATTESTATION_NAMESPACE" \
+            --registry "$work/registry.json" --release "$work/attestation-image.json" --manifest "$work/manifest.yaml" --staging "$work/staging.json"
+          kubectl apply --dry-run=server --namespace "$ATTESTATION_NAMESPACE" -f "$work/manifest.yaml" >/dev/null
+          kubectl apply --namespace "$ATTESTATION_NAMESPACE" -f "$work/manifest.yaml"

@@ -40,17 +40,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     /usr/local/go/bin/go build \
       -trimpath \
       -buildvcs=false \
-      -ldflags="-s -w -X github.com/michibiki-io/turnstile-appcheck-gateway/internal/version.value=${BUILD_VERSION:-dev} -X github.com/michibiki-io/turnstile-appcheck-gateway/internal/version.commit=${BUILD_COMMIT:-unknown}" \
-      -o /out/turnstile-appcheck-gateway \
-      ./cmd/turnstile-appcheck-gateway
-RUN mkdir -p /out/var-lib-turnstile-appcheck-gateway
-
-FROM scratch
+      -ldflags="-s -w -X github.com/michibiki-io/attestation-gateway/internal/version.value=${BUILD_VERSION:-dev} -X github.com/michibiki-io/attestation-gateway/internal/version.commit=${BUILD_COMMIT:-unknown}" \
+      -o /out/attestation-gateway \
+      ./cmd/attestation-gateway
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=builder /out/turnstile-appcheck-gateway /app/turnstile-appcheck-gateway
-COPY --from=builder --chown=65532:65532 /out/var-lib-turnstile-appcheck-gateway /var/lib/turnstile-appcheck-gateway
-
+RUN install -d -o 65532 -g 65532 /var/lib/attestation-gateway
+COPY --from=builder /out/attestation-gateway /app/attestation-gateway
+ENV AUDIT_SQLITE_PATH=/var/lib/attestation-gateway/audit.db
 EXPOSE 8080
 USER 65532:65532
-ENTRYPOINT ["/app/turnstile-appcheck-gateway"]
+ENTRYPOINT ["/app/attestation-gateway"]

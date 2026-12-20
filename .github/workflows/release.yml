@@ -2,203 +2,157 @@ name: Release
 
 on:
   pull_request:
-    types:
-      - closed
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    types: [closed]
 
 permissions:
-  contents: write
-  packages: write
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: release-main
   cancel-in-progress: false
 
 jobs:
-  release:
-    if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'main' &&
-      startsWith(github.event.pull_request.head.ref, 'feature/')
-    runs-on: ubuntu-latest
+  prepare:
+    if: github.event.pull_request.merged && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'feature/')
+    runs-on: ubuntu-24.04
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GITHUB_REPOSITORY: ${{ github.repository }}
       MERGE_COMMIT_SHA: ${{ github.event.pull_request.merge_commit_sha }}
       PR_BODY: ${{ github.event.pull_request.body }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       PR_TITLE: ${{ github.event.pull_request.title }}
-
+    outputs:
+      required: ${{ steps.version.outputs.release_required }}
+      sha: ${{ github.event.pull_request.merge_commit_sha }}
+      version: ${{ steps.version.outputs.docker_tag }}
+      tag: ${{ steps.version.outputs.git_tag }}
+      previous: ${{ steps.version.outputs.previous_tag }}
     steps:
-      - name: Check out merge commit
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - id: version
+        run: python3 scripts/release/compute_release.py
 
-      - name: Fetch tags
+  build-native:
+    needs: prepare
+    if: needs.prepare.outputs.required == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04, machine: x86_64}
+          - {arch: arm64, runner: ubuntu-24.04-arm, machine: aarch64}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET_SHA: ${{ needs.prepare.outputs.sha }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      IMAGE: attestation-gateway:release-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build and exercise the native final image
         run: |
           set -euo pipefail
-          git fetch --force --tags origin
+          test "$(uname -m)" = "$MACHINE"
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          docker buildx build --load --platform "linux/$ARCH" --build-arg "BUILD_VERSION=$VERSION" --build-arg "BUILD_COMMIT=$TARGET_SHA" -t "$IMAGE" .
+          scripts/native-smoke.sh "$IMAGE"
+          mkdir -p release-image
+          docker save -o release-image/image.tar "$IMAGE"
+          docker image inspect "$IMAGE" --format '{{.Id}}' > release-image/id
+          printf '%s\n' "$TARGET_SHA" > release-image/sha
+          printf '%s\n' "$IMAGE" > release-image/name
+          printf '%s\n' "$ARCH" > release-image/arch
+          printf '%s\n' "$VERSION" > release-image/version
+          (cd release-image && sha256sum image.tar id sha name arch version > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        id: image
+        with:
+          name: image-${{ matrix.arch }}
+          path: release-image
+          if-no-files-found: error
 
-      - name: Compute release version
-        id: version
-        run: |
-          set -euo pipefail
-          python3 scripts/release/compute_release.py
-
-      - name: Stop when no release is required
-        if: steps.version.outputs.release_required != 'true'
-        run: |
-          set -euo pipefail
-          echo "No release is required for PR #${PR_NUMBER}."
-
-      - name: Set up Helm
-        if: steps.version.outputs.release_required == 'true'
-        uses: azure/setup-helm@v5.1.0
+  integration-e2e:
+    needs: [prepare, build-native]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET_SHA: ${{ needs.prepare.outputs.sha }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: image-${{ matrix.arch }}
+          path: release-image
+      - uses: azure/setup-helm@v5.1.0
         with:
           version: v4.3.3
-
-      - name: Set up kind
-        if: steps.version.outputs.release_required == 'true'
-        uses: helm/kind-action@v1.15.2
+      - uses: helm/kind-action@v1.15.2
         with:
           version: v0.33.0
           kubectl_version: v1.37.1
           install_only: true
-
-      - name: Run release integration e2e before release
-        if: steps.version.outputs.release_required == 'true'
-        env:
-          KIND_E2E_MODE: half-real
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
-          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
-          FIREBASE_APP_RESOURCE: ${{ secrets.FIREBASE_APP_RESOURCE }}
-          GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 }}
+      - name: Run Helm against the same image
         run: |
           set -euo pipefail
-          # Merge-triggered release always uses dummy Turnstile + real Firebase.
-          ./scripts/e2e-real-release.sh
+          image=$(scripts/release/load-image.sh release-image "$TARGET_SHA" "$VERSION" "$ARCH")
+          ATTESTATION_PREBUILT=true ATTESTATION_IMAGE="$image" scripts/helm-e2e-kind.sh
+          mkdir -p tested
+          cp release-image/{id,sha,arch,version,SHA256SUMS} tested/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-${{ matrix.arch }}
+          path: tested
+          if-no-files-found: error
 
-      - name: Normalize image name
-        if: steps.version.outputs.release_required == 'true'
-        id: image
-        run: |
-          set -euo pipefail
-          repo="${GITHUB_REPOSITORY,,}"
-          echo "name=ghcr.io/${repo}" >> "${GITHUB_OUTPUT}"
-
-      - name: Create and push release tag
-        if: steps.version.outputs.release_required == 'true' && steps.version.outputs.tag_exists != 'true'
-        env:
-          GIT_TAG: ${{ steps.version.outputs.git_tag }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${GIT_TAG}" "${MERGE_COMMIT_SHA}" -m "Release ${GIT_TAG}"
-          git push origin "refs/tags/${GIT_TAG}"
-
-      - name: Set up QEMU
-        if: steps.version.outputs.release_required == 'true'
-        uses: docker/setup-qemu-action@v4.4.0
-
-      - name: Set up Docker Buildx
-        if: steps.version.outputs.release_required == 'true'
-        uses: docker/setup-buildx-action@v4.4.1
-
-      - name: Log in to GHCR
-        if: steps.version.outputs.release_required == 'true'
-        uses: docker/login-action@v4.8.0
+  publish:
+    needs: [prepare, build-native, integration-e2e]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: read
+    env:
+      TARGET_SHA: ${{ needs.prepare.outputs.sha }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.prepare.outputs.previous }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "*-*"
+          path: release-artifacts
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Generate Docker metadata
-        if: steps.version.outputs.release_required == 'true'
-        id: meta
-        uses: docker/metadata-action@v6.2.0
-        with:
-          images: ${{ steps.image.outputs.name }}
-          tags: |
-            type=raw,value=${{ steps.version.outputs.docker_tag }}
-            type=raw,value=${{ steps.version.outputs.git_tag }}
-            type=raw,value=latest
-
-      - name: Build and push multi-arch image
-        if: steps.version.outputs.release_required == 'true'
-        uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          file: ./Dockerfile
-          pull: true
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            BUILD_VERSION=${{ steps.version.outputs.docker_tag }}
-            BUILD_COMMIT=${{ env.MERGE_COMMIT_SHA }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: mode=max
-          sbom: true
-
-      - name: Set up Helm
-        if: steps.version.outputs.release_required == 'true'
-        uses: azure/setup-helm@v5.1.0
+      - uses: azure/setup-helm@v5.1.0
         with:
           version: v4.3.3
-
-      - name: Package Helm chart
-        if: steps.version.outputs.release_required == 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p dist/charts
-          helm lint ./deploy/chart \
-            --set-string secrets.TURNSTILE_SECRET_KEY=dummy \
-            --set-string secrets.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64=dummy
-          helm package ./deploy/chart \
-            --version "${{ steps.version.outputs.docker_tag }}" \
-            --app-version "${{ steps.version.outputs.docker_tag }}" \
-            --destination dist/charts
-
-      - name: Log in to GHCR for Helm
-        if: steps.version.outputs.release_required == 'true'
-        run: |
-          set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io \
-            --username "${{ github.actor }}" \
-            --password-stdin
-
-      - name: Push Helm chart to GHCR OCI registry
-        if: steps.version.outputs.release_required == 'true'
-        run: |
-          set -euo pipefail
-          helm push "dist/charts/turnstile-appcheck-gateway-${{ steps.version.outputs.docker_tag }}.tgz" \
-            oci://ghcr.io/michibiki-io/charts
-
-      - name: Generate release notes
-        if: steps.version.outputs.release_required == 'true'
-        env:
-          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
-        run: |
-          set -euo pipefail
-          python3 scripts/release/generate_release_notes.py \
-            --repo "${GITHUB_REPOSITORY}" \
-            --previous-tag "${PREVIOUS_TAG}" \
-            --target "${MERGE_COMMIT_SHA}" \
-            --output release-notes.md
-
-      - name: Create or update GitHub Release
-        if: steps.version.outputs.release_required == 'true'
-        uses: softprops/action-gh-release@v3.1.0
-        with:
-          tag_name: ${{ steps.version.outputs.git_tag }}
-          target_commitish: ${{ env.MERGE_COMMIT_SHA }}
-          body_path: release-notes.md
-          generate_release_notes: false
+      - name: Publish the verified image and release artifacts
+        run: scripts/release/publish-image.sh

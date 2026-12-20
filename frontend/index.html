@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>turnstile-appcheck-gateway Admin</title>
-    <link rel="icon" type="image/svg+xml" href="./turnstile-appcheck-gateway-logo.svg" />
+    <title>attestation-gateway Admin</title>
+    <link rel="icon" type="image/svg+xml" href="./attestation-gateway-logo.svg" />
     <script>
       (() => {
         try {
-          const key = 'turnstile-appcheck-gateway.theme';
+          const key = 'attestation-gateway.theme';
           const value = localStorage.getItem(key) || 'system';
           const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
           const dark = value === 'dark' || (value === 'system' && prefersDark);
@@ -19,7 +19,6 @@
         }
       })();
     </script>
-    <script src="./config.js"></script>
   </head>
   <body>
     <div id="app"></div>

@@ -1,57 +1,29 @@
 name: helm-e2e
-
 on:
   pull_request:
-    paths:
-      - "Dockerfile"
-      - "go.mod"
-      - "go.sum"
-      - "**/*.go"
-      - "frontend/**"
-      - "deploy/chart/**"
-      - "internal/**"
-      - "cmd/**"
-      - "scripts/helm-e2e-kind.sh"
-      - "scripts/e2e-smoke-mock.sh"
-      - "scripts/e2e-appcheck-real.sh"
-      - "scripts/e2e-traefik-cors.sh"
-      - "Makefile"
-      - ".github/workflows/helm-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   helm-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: mock-sqlite
-            target: e2e-kind-mock
-          - name: half-real-postgres
-            target: e2e-kind-half-real-pg
-          - name: half-real-mariadb
-            target: e2e-kind-half-real-mariadb
-
+        database: [sqlite, postgres, mariadb]
     steps:
       - uses: actions/checkout@v7.0.1
-
-      - name: Set up Helm
-        uses: azure/setup-helm@v5.1.0
+      - uses: azure/setup-helm@v5.1.0
         with:
           version: v4.3.3
-
-      - name: Set up kind
-        uses: helm/kind-action@v1.15.2
+      - uses: helm/kind-action@v1.15.2
         with:
           version: v0.33.0
           kubectl_version: v1.37.1
           install_only: true
-
-      - name: Run Helm chart e2e on kind (${{ matrix.name }})
+      - name: Verify Helm on kind
         env:
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
-          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
-          FIREBASE_APP_RESOURCE: ${{ secrets.FIREBASE_APP_RESOURCE }}
-          GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 }}
-        run: |
-          KEEP_ON_FAILURE=false make ${{ matrix.target }}
+          KIND_E2E_AUDIT_STORAGE: ${{ matrix.database }}
+        run: scripts/helm-e2e-kind.sh

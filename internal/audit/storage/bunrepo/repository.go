@@ -12,7 +12,7 @@ import (
 
 	"github.com/uptrace/bun"
 
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit"
+	"github.com/michibiki-io/attestation-gateway/internal/audit"
 )
 
 func (r *Repository) AppendBatch(ctx context.Context, events []audit.Event) error {

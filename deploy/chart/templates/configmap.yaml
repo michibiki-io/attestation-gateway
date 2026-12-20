@@ -1,10 +1,11 @@
+{{- if .Values.gatewayConfig }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "turnstile-appcheck-gateway.configMapName" . }}
+  name: {{ include "attestation-gateway.configMapName" . }}
   labels:
-    {{- include "turnstile-appcheck-gateway.labels" . | nindent 4 }}
+    {{- include "attestation-gateway.labels" . | nindent 4 }}
 data:
-  {{- range $key := keys .Values.config | sortAlpha }}
-  {{ $key }}: {{ index $.Values.config $key | quote }}
-  {{- end }}
+  config.yaml: |
+    {{- toYaml .Values.gatewayConfig | nindent 4 }}
+{{- end }}

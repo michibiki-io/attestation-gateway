@@ -83,19 +83,29 @@ func (c *Client) Verify(ctx context.Context, req VerifyRequest) (*VerifyResponse
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
 		return nil, fmt.Errorf("read siteverify response: %w", err)
 	}
 
-	var parsed VerifyResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse siteverify response: %w", err)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 || len(body) > 1<<20 {
+		return nil, fmt.Errorf("invalid siteverify HTTP response")
 	}
-
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("siteverify returned status %d", resp.StatusCode)
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil, fmt.Errorf("invalid siteverify JSON")
 	}
+	var success *bool
+	if json.Unmarshal(envelope["success"], &success) != nil || success == nil {
+		return nil, fmt.Errorf("invalid siteverify success field")
+	}
+	parsed := VerifyResponse{Success: *success}
+	// Incomplete or invalid evidence is handled by policy as a proof rejection.
+	_ = json.Unmarshal(envelope["hostname"], &parsed.Hostname)
+	_ = json.Unmarshal(envelope["action"], &parsed.Action)
+	_ = json.Unmarshal(envelope["challenge_ts"], &parsed.ChallengeTS)
+	_ = json.Unmarshal(envelope["error-codes"], &parsed.ErrorCodes)
+	_ = json.Unmarshal(envelope["cdata"], &parsed.CData)
 
 	return &parsed, nil
 }

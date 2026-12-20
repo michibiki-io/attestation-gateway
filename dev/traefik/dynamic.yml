@@ -1,9 +1,42 @@
 http:
+  routers:
+    exchange:
+      rule: Path(`/attestation/api/v1/exchange`)
+      service: gateway
+    backend:
+      rule: Path(`/backend`) && (Method(`POST`) || (Method(`OPTIONS`) && HeaderRegexp(`Origin`, `.+`) && HeaderRegexp(`Access-Control-Request-Method`, `.+`)))
+      service: backend
+      middlewares: [policy-cors, verify, remove-token]
+    ui:
+      rule: Path(`/`)
+      service: frontend
+  services:
+    gateway:
+      loadBalancer:
+        servers: [{url: "http://attestation-gateway:8080"}]
+    frontend:
+      loadBalancer:
+        servers: [{url: "http://frontend:8080"}]
+    backend:
+      loadBalancer:
+        servers: [{url: "http://backend:8080"}]
   middlewares:
-    appcheck-auth:
+    policy-cors:
+      headers:
+        accessControlAllowOriginList: ["http://localhost:8080"]
+        accessControlAllowMethods: [POST]
+        accessControlAllowHeaders: [Content-Type, X-Attestation-Token]
+        addVaryHeader: true
+        customRequestHeaders:
+          X-Attestation-Verified: ""
+          X-Attestation-App-ID: ""
+    verify:
       forwardAuth:
-        address: http://turnstile-appcheck-gateway:8080/appcheck/api/v1/verify
-        trustForwardHeader: true
-        authResponseHeaders:
-          - X-AppCheck-Verified
-          - X-AppCheck-AppID
+        address: http://attestation-gateway:8080/attestation/api/v1/verify/default
+        trustForwardHeader: false
+        authRequestHeaders: [X-Attestation-Token]
+        authResponseHeaders: [X-Attestation-Verified, X-Attestation-App-ID]
+    remove-token:
+      headers:
+        customRequestHeaders:
+          X-Attestation-Token: ""

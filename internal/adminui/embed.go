@@ -2,6 +2,7 @@ package adminui
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -70,4 +71,32 @@ func serveAsset(name string) gin.HandlerFunc {
 func fileExists(name string) bool {
 	info, err := fs.Stat(assets, "dist/"+path.Clean(name))
 	return err == nil && !info.IsDir()
+}
+
+// ServeDashboard serves the embedded assets beneath an authenticated dashboard.
+func ServeDashboard(w http.ResponseWriter, r *http.Request, base string) {
+	name := strings.TrimPrefix(r.URL.Path, base+"/")
+	if name == "" {
+		name = "index.html"
+	}
+	if name == "config.js" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, "window.TACG_ADMIN = { apiBasePath: %q, dashboardBasePath: %q };", base+"/api/v1", base)
+		return
+	}
+	if !fs.ValidPath(name) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := assets.ReadFile("dist/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if contentType := mime.TypeByExtension(path.Ext(name)); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
