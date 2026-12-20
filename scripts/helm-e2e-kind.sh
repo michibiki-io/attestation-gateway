@@ -160,9 +160,8 @@ networkPolicy:
 YAML
 helm upgrade --install gateway deploy/chart -n attestation-e2e -f "$work/values.yaml" --wait --timeout 180s
 expect=$(docker image inspect "$image" --format '{{.Id}}')
-arch=$(docker image inspect "$image" --format '{{.Architecture}}')
 verify_runtime_image() {
-  local pods node used digest manifest config_id
+  local pods node used digest info
   pods=$(kube get pod -l app.kubernetes.io/instance=gateway -o json |
     jq -er '.items[] | [.spec.nodeName, .status.containerStatuses[0].imageID] | @tsv')
   test -n "$pods"
@@ -170,20 +169,20 @@ verify_runtime_image() {
     digest=${used##*@}
     digest=${digest##*://}
     [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
-    config_id=$(docker exec "$node" crictl inspecti "$image" | jq -er '.status.id')
-    test "$config_id" = "$expect"
-    if [[ $digest != "$expect" ]]; then
-      # Some containerd versions report a manifest under an import-only alias.
-      # Resolve its content address in the node rather than looking up that alias.
-      manifest=$(docker exec "$node" ctr -n k8s.io content get "$digest")
-      if jq -e 'has("manifests")' <<<"$manifest" >/dev/null; then
-        digest=$(jq -er --arg arch "$arch" '.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch) | .digest' <<<"$manifest")
-        manifest=$(docker exec "$node" ctr -n k8s.io content get "$digest")
-      fi
-      test "$(jq -er '.config.digest' <<<"$manifest")" = "$expect"
+    info=$(docker exec "$node" crictl inspecti "$image")
+    # Containerd can report an import OCI index rather than the config digest.
+    # CRI must associate that digest and the tested config ID with the deployed tag.
+    if ! jq -e --arg expected "$expect" --arg used "$digest" '
+      .status.id == $expected and (
+        .status.id == $used or any(.status.repoDigests[]?; endswith("@" + $used))
+      )
+    ' <<<"$info" >/dev/null; then
+      printf '%s\n' "Runtime image $used is not associated with tested config $expect on $node" >&2
+      return 1
     fi
   done <<<"$pods"
 }
+
 verify_runtime_image
 
 kube exec -i backend -- python - <<'PY'
