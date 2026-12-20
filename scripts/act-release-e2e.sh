@@ -8,7 +8,7 @@ EVENT_NAME="workflow_dispatch"
 JOB_NAME="release-e2e"
 RUNNER_IMAGE="${ACT_RUNNER_IMAGE:-catthehacker/ubuntu:full-latest}"
 CONTAINER_ARCH="${ACT_CONTAINER_ARCH:-linux/amd64}"
-ACT_GO_IMAGE="${ACT_GO_IMAGE:-golang:1.26.2}"
+ACT_GO_IMAGE="${ACT_GO_IMAGE:-golang:1.27.5-trixie}"
 LOCAL_ACT_BIN="${ROOT_DIR}/bin/act"
 DOCKER_SOCKET_PATH="${DOCKER_SOCKET_PATH:-/var/run/docker.sock}"
 
@@ -181,7 +181,7 @@ cat > "${WORK_DIR}/run-act-in-container.sh" <<EOF
 set -Eeuo pipefail
 export GOBIN=/tmp/act-bin
 mkdir -p "\${GOBIN}"
-/usr/local/go/bin/go install github.com/nektos/act@latest
+/usr/local/go/bin/go install github.com/nektos/act@v0.2.99
 exec "\${GOBIN}/act" "\$@"
 EOF
 chmod +x "${WORK_DIR}/run-act-in-container.sh"

@@ -150,7 +150,7 @@ func (r *Repository) List(ctx context.Context, filter audit.Filter) (audit.Page,
 		base.Where("(timestamp < ? OR (timestamp = ? AND seq < ?))", cursor.Timestamp, cursor.Timestamp, cursor.Seq)
 	}
 
-	total := 0
+	var total int64
 	if filter.IncludeTotal {
 		countQuery := r.db.NewSelect().Model((*auditEventModel)(nil))
 		applyEventFilters(countQuery, filter)
@@ -161,9 +161,9 @@ func (r *Repository) List(ctx context.Context, filter audit.Filter) (audit.Page,
 	}
 
 	var models []auditEventModel
-	base.Order("timestamp DESC", "seq DESC").Limit(filter.Limit + 1)
+	base.Order("timestamp DESC", "seq DESC").Limit(int64(filter.Limit) + 1)
 	if cursor.Timestamp.IsZero() && filter.Offset > 0 {
-		base.Offset(filter.Offset)
+		base.Offset(int64(filter.Offset))
 	}
 	if err := base.Scan(ctx, &models); err != nil {
 		return audit.Page{}, err

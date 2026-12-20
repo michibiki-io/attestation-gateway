@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ENV_FILE:-${ROOT_DIR}/dev/.env}"
-K6_IMAGE="${K6_IMAGE:-grafana/k6:0.54.0}"
+K6_IMAGE="${K6_IMAGE:-grafana/k6:2.4.0}"
 K6_DURATION="${K6_DURATION:-30s}"
 TRAEFIK_PORT="${TRAEFIK_PORT:-39080}"
 TRAEFIK_DASHBOARD_PORT="${TRAEFIK_DASHBOARD_PORT:-39088}"

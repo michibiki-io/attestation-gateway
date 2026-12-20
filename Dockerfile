@@ -1,15 +1,15 @@
-ARG GO_VERSION=1.26.2
+ARG GO_VERSION=1.27.5
 ARG BUILD_COMMIT=unknown
 ARG BUILD_VERSION=dev
 
-FROM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim AS frontend
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend ./
 RUN npm run check && npm run build
 
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS builder
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS builder
 WORKDIR /src
 
 COPY go.mod go.sum ./

@@ -460,7 +460,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:17-alpine
+          image: postgres:17.12-alpine
           ports:
             - containerPort: 5432
               name: postgres
@@ -524,7 +524,7 @@ spec:
     spec:
       containers:
         - name: mariadb
-          image: mariadb:11.4
+          image: mariadb:11.4.14
           ports:
             - containerPort: 3306
               name: mariadb
@@ -610,7 +610,7 @@ spec:
     spec:
       containers:
         - name: nginx
-          image: nginx:1.27-alpine
+          image: nginx:1.30.9-alpine
           ports:
             - containerPort: 80
               name: http
@@ -715,6 +715,8 @@ fi
 helm repo update traefik
 
 helm --kubeconfig "${KUBECONFIG_PATH}" upgrade --install "${TRAEFIK_RELEASE_NAME}" traefik/traefik \
+  --version 43.3.1 \
+  --set-string image.tag=v3.8.3 \
   -n "${TRAEFIK_NAMESPACE}" \
   --wait \
   --timeout 5m \
@@ -759,7 +761,7 @@ spec:
     spec:
       containers:
         - name: whoami
-          image: traefik/whoami:v1.11
+          image: traefik/whoami:v1.12.0
           ports:
             - containerPort: 80
               name: http
