@@ -160,17 +160,32 @@ networkPolicy:
 YAML
 helm upgrade --install gateway deploy/chart -n attestation-e2e -f "$work/values.yaml" --wait --timeout 180s
 expect=$(docker image inspect "$image" --format '{{.Id}}')
-pods=$(kube get pod -l app.kubernetes.io/instance=gateway -o json |
-  jq -er '.items[] | [.spec.nodeName, .status.containerStatuses[0].imageID] | @tsv')
-test -n "$pods"
-while read -r node image_id; do
-  image_id=${image_id#*://}
-  config_id=$(docker exec "$node" crictl inspecti "$image_id" | jq -er '.status.id')
-  if [[ $config_id != "$expect" ]]; then
-    printf '%s\n' "Runtime image ID does not match tested image $expect" >&2
-    exit 1
-  fi
-done <<<"$pods"
+arch=$(docker image inspect "$image" --format '{{.Architecture}}')
+verify_runtime_image() {
+  local pods node used digest manifest config_id
+  pods=$(kube get pod -l app.kubernetes.io/instance=gateway -o json |
+    jq -er '.items[] | [.spec.nodeName, .status.containerStatuses[0].imageID] | @tsv')
+  test -n "$pods"
+  while read -r node used; do
+    digest=${used##*@}
+    digest=${digest##*://}
+    [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+    config_id=$(docker exec "$node" crictl inspecti "$image" | jq -er '.status.id')
+    test "$config_id" = "$expect"
+    if [[ $digest != "$expect" ]]; then
+      # Some containerd versions report a manifest under an import-only alias.
+      # Resolve its content address in the node rather than looking up that alias.
+      manifest=$(docker exec "$node" ctr -n k8s.io content get "$digest")
+      if jq -e 'has("manifests")' <<<"$manifest" >/dev/null; then
+        digest=$(jq -er --arg arch "$arch" '.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch) | .digest' <<<"$manifest")
+        manifest=$(docker exec "$node" ctr -n k8s.io content get "$digest")
+      fi
+      test "$(jq -er '.config.digest' <<<"$manifest")" = "$expect"
+    fi
+  done <<<"$pods"
+}
+verify_runtime_image
+
 kube exec -i backend -- python - <<'PY'
 import json, urllib.request, urllib.error
 base = "http://attestation-gateway/attestation/api/v1"
@@ -189,6 +204,7 @@ else:
 PY
 test -z "$(kube get service attestation-gateway -o jsonpath='{.spec.ports[?(@.name=="introspection")].port}')"
 helm upgrade gateway deploy/chart -n attestation-e2e -f "$work/values.yaml" -f "$work/direct.yaml" --wait --timeout 180s
+verify_runtime_image
 # The test pod gets just the fixture credentials needed for verification.
 for file in tls.crt backend-a backend-b; do kube exec -i backend -- sh -c "cat > /tmp/$file" < "$work/$file"; done
 kube exec -i backend -- python - < scripts/e2e-kind-client.py
