@@ -721,8 +721,7 @@ helm --kubeconfig "${KUBECONFIG_PATH}" upgrade --install "${TRAEFIK_RELEASE_NAME
   --wait \
   --timeout 5m \
   --set deployment.replicas=1 \
-  --set service.spec.type=ClusterIP \
-  --set service.type=ClusterIP
+  --set service.spec.type=ClusterIP
 
 IMAGE_REPOSITORY="${IMAGE_NAME%:*}"
 IMAGE_TAG="${IMAGE_NAME##*:}"
