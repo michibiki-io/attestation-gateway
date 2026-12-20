@@ -7,6 +7,13 @@ export default defineConfig({
   base: './',
   build: {
     outDir: '../internal/adminui/dist',
-    emptyOutDir: true
+    emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'chart', test: /[\\/]node_modules[\\/]chart\.js[\\/]/ }]
+        }
+      }
+    }
   }
 });

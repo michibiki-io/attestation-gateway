@@ -1,7 +1,5 @@
 <script lang="ts">
-  export let label: string;
-  export let value: string;
-  export let wide = false;
+  let { label, value, wide = false }: { label: string; value: string; wide?: boolean } = $props();
 </script>
 
 <div class={wide ? 'sm:col-span-2' : ''}>

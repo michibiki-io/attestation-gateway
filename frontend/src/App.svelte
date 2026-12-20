@@ -72,31 +72,31 @@
   type ActiveView = 'dashboard' | 'audit';
   type PaginationItem = number | 'ellipsis';
 
-  let me: AdminMe | null = null;
-  let metrics: MetricsResponse | null = null;
-  let auditOptions: AuditOptions = { actions: [], endpoints: [], results: [] };
-  let page: AuditPage = { items: [], total: 0, nextCursor: null, hasNext: false };
-  let activeView: ActiveView = 'dashboard';
-  let selected: AuditEvent | null = null;
-  let detailOpen = false;
-  let resetOpen = false;
-  let resetConfirmation = '';
-  let resetReason = '';
-  let resetting = false;
-  let aboutOpen = false;
-  let loading = true;
-  let metricsLoading = false;
-  let auditLoading = false;
-  let error = '';
-  let recoverableAuthError = false;
-  let pageIndex = 0;
-  let cursor = '';
-  let cursorStack: string[] = [];
-  let metricsRange = '24h';
-  let sidebarCollapsed = initialSidebarCollapsed();
-  let mobileMenuOpen = false;
-  let themeMenuOpen = false;
-  let filters: AuditFilters = {
+  let me = $state.raw<AdminMe | null>(null);
+  let metrics = $state.raw<MetricsResponse | null>(null);
+  let auditOptions = $state.raw<AuditOptions>({ actions: [], endpoints: [], results: [] });
+  let page = $state.raw<AuditPage>({ items: [], total: 0, nextCursor: null, hasNext: false });
+  let activeView = $state<ActiveView>('dashboard');
+  let selected = $state.raw<AuditEvent | null>(null);
+  let detailOpen = $state(false);
+  let resetOpen = $state(false);
+  let resetConfirmation = $state('');
+  let resetReason = $state('');
+  let resetting = $state(false);
+  let aboutOpen = $state(false);
+  let loading = $state(true);
+  let metricsLoading = $state(false);
+  let auditLoading = $state(false);
+  let error = $state('');
+  let recoverableAuthError = $state(false);
+  let pageIndex = $state(0);
+  let cursor = $state('');
+  let cursorStack = $state.raw<string[]>([]);
+  let metricsRange = $state('24h');
+  let sidebarCollapsed = $state(initialSidebarCollapsed());
+  let mobileMenuOpen = $state(false);
+  let themeMenuOpen = $state(false);
+  let filters = $state<AuditFilters>({
     from: '',
     to: '',
     pageSize: '25',
@@ -108,32 +108,32 @@
     result: '',
     statusCode: '',
     requestId: ''
-  };
-  $: pageSize = Number(filters.pageSize) > 0 ? Math.min(Number(filters.pageSize), 200) : 25;
-  $: currentPageNumber = pageIndex + 1;
-  $: knownPageCount = pageIndex + 1 + (page.hasNext && page.nextCursor ? 1 : 0);
-  $: paginationItems = buildPaginationItems(currentPageNumber, knownPageCount);
+  });
+  const pageSize = $derived(Number(filters.pageSize) > 0 ? Math.min(Number(filters.pageSize), 200) : 25);
+  const currentPageNumber = $derived(pageIndex + 1);
+  const knownPageCount = $derived(pageIndex + 1 + (page.hasNext && page.nextCursor ? 1 : 0));
+  const paginationItems = $derived(buildPaginationItems(currentPageNumber, knownPageCount));
 
-  $: isDarkTheme = $resolvedTheme === 'dark';
-  $: brandIcon = isDarkTheme ? './turnstile-appcheck-gateway-logo-dark.svg' : './turnstile-appcheck-gateway-logo.svg';
-  $: brandWordmark = isDarkTheme ? './turnstile-appcheck-gateway-logo-str-dark.svg' : './turnstile-appcheck-gateway-logo-str.svg';
-  $: pageTitle = activeView === 'audit' ? 'Audit Log' : 'Dashboard';
-  $: pageDescription = activeView === 'audit' ? 'Search, inspect, and reset gateway audit events.' : 'Monitor gateway request health and traffic trends.';
-  $: releaseTagURL = me?.releaseTagURL ?? '';
-  $: chartTextColor = isDarkTheme ? '#CBD5E1' : '#475569';
-  $: chartGridColor = isDarkTheme ? 'rgba(148, 163, 184, 0.24)' : 'rgba(203, 213, 225, 0.7)';
-  $: chartSurfaceColor = isDarkTheme ? '#0F172A' : '#FFFFFF';
-  $: selectedThemeLabel = themeModes.find((mode) => mode.value === $themePreference)?.label ?? 'System';
-  $: summary = metrics?.summary ?? emptySummary();
-  $: publicApiValues = [summary.successful, summary.failed];
-  $: exchangeValues = [summary.exchangeSuccesses, summary.exchangeFailures];
-  $: verifyValues = [summary.verifySuccesses, summary.verifyFailures];
-  $: statusClassValues = [summary.count4xx, summary.count5xx];
-  $: publicApiData = doughnutData(['gateway success', 'gateway failure'], publicApiValues, ['#16a34a', '#dc2626']);
-  $: exchangeData = doughnutData(['exchange success', 'exchange failure'], exchangeValues, ['#0f766e', '#ea580c']);
-  $: verifyData = doughnutData(['verify success', 'verify failure'], verifyValues, ['#2563eb', '#f97316']);
-  $: statusClassData = doughnutData(['4xx', '5xx'], statusClassValues, ['#f59e0b', '#7f1d1d']);
-  $: chartData = {
+  const isDarkTheme = $derived($resolvedTheme === 'dark');
+  const brandIcon = $derived(isDarkTheme ? './turnstile-appcheck-gateway-logo-dark.svg' : './turnstile-appcheck-gateway-logo.svg');
+  const brandWordmark = $derived(isDarkTheme ? './turnstile-appcheck-gateway-logo-str-dark.svg' : './turnstile-appcheck-gateway-logo-str.svg');
+  const pageTitle = $derived(activeView === 'audit' ? 'Audit Log' : 'Dashboard');
+  const pageDescription = $derived(activeView === 'audit' ? 'Search, inspect, and reset gateway audit events.' : 'Monitor gateway request health and traffic trends.');
+  const releaseTagURL = $derived(me?.releaseTagURL ?? '');
+  const chartTextColor = $derived(isDarkTheme ? '#CBD5E1' : '#475569');
+  const chartGridColor = $derived(isDarkTheme ? 'rgba(148, 163, 184, 0.24)' : 'rgba(203, 213, 225, 0.7)');
+  const chartSurfaceColor = $derived(isDarkTheme ? '#0F172A' : '#FFFFFF');
+  const selectedThemeLabel = $derived(themeModes.find((mode) => mode.value === $themePreference)?.label ?? 'System');
+  const summary = $derived(metrics?.summary ?? emptySummary());
+  const publicApiValues = $derived([summary.successful, summary.failed]);
+  const exchangeValues = $derived([summary.exchangeSuccesses, summary.exchangeFailures]);
+  const verifyValues = $derived([summary.verifySuccesses, summary.verifyFailures]);
+  const statusClassValues = $derived([summary.count4xx, summary.count5xx]);
+  const publicApiData = $derived(doughnutData(['gateway success', 'gateway failure'], publicApiValues, ['#16a34a', '#dc2626']));
+  const exchangeData = $derived(doughnutData(['exchange success', 'exchange failure'], exchangeValues, ['#0f766e', '#ea580c']));
+  const verifyData = $derived(doughnutData(['verify success', 'verify failure'], verifyValues, ['#2563eb', '#f97316']));
+  const statusClassData = $derived(doughnutData(['4xx', '5xx'], statusClassValues, ['#f59e0b', '#7f1d1d']));
+  const chartData = $derived({
     labels: metrics?.points.map((point) => new Date(point.timestamp).toLocaleString()) ?? [],
     datasets: [
       {
@@ -146,8 +146,8 @@
         fill: true
       }
     ]
-  };
-  $: chartOptions = {
+  });
+  const chartOptions = $derived({
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
@@ -158,8 +158,8 @@
       x: { grid: { color: chartGridColor }, ticks: { color: chartTextColor, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
       y: { grid: { color: chartGridColor }, beginAtZero: true, ticks: { color: chartTextColor, precision: 0 } }
     }
-  };
-  $: doughnutOptions = {
+  });
+  const doughnutOptions = $derived({
     responsive: true,
     maintainAspectRatio: false,
     cutout: '62%',
@@ -172,7 +172,7 @@
     elements: {
       arc: { borderColor: chartSurfaceColor }
     }
-  };
+  });
 
   onMount(() => {
     syncViewFromHash();
@@ -467,8 +467,7 @@
 
     <nav class="admin-nav">
       <button
-        class:active={activeView === 'dashboard'}
-        class="admin-nav-item"
+        class={['admin-nav-item', { active: activeView === 'dashboard' }]}
         aria-current={activeView === 'dashboard' ? 'page' : undefined}
         aria-label="Dashboard"
         title="Dashboard"
@@ -478,8 +477,7 @@
         {#if !sidebarCollapsed}<span>Dashboard</span>{/if}
       </button>
       <button
-        class:active={activeView === 'audit'}
-        class="admin-nav-item"
+        class={['admin-nav-item', { active: activeView === 'audit' }]}
         aria-current={activeView === 'audit' ? 'page' : undefined}
         aria-label="Audit Log"
         title="Audit Log"
@@ -547,7 +545,7 @@
             <div class="theme-menu" role="menu" aria-label="Theme">
               {#each themeModes as mode}
                 <button
-                  class:active={$themePreference === mode.value}
+                  class={{ active: $themePreference === mode.value }}
                   role="menuitemradio"
                   aria-checked={$themePreference === mode.value}
                   onclick={() => chooseTheme(mode.value)}
@@ -590,11 +588,11 @@
             </button>
           </div>
           <div class="grid gap-2 p-3" role="menu" aria-label="Navigation">
-            <button class:active={activeView === 'dashboard'} class="admin-nav-item" role="menuitem" onclick={() => setView('dashboard')}>
+            <button class={['admin-nav-item', { active: activeView === 'dashboard' }]} role="menuitem" onclick={() => setView('dashboard')}>
               <Icon icon="lets-icons:chart" class="h-5 w-5" />
               <span>Dashboard</span>
             </button>
-            <button class:active={activeView === 'audit'} class="admin-nav-item" role="menuitem" onclick={() => setView('audit')}>
+            <button class={['admin-nav-item', { active: activeView === 'audit' }]} role="menuitem" onclick={() => setView('audit')}>
               <Icon icon="lets-icons:order" class="h-5 w-5" />
               <span>Audit Log</span>
             </button>
@@ -685,7 +683,7 @@
                 </div>
                 <div class="flex flex-wrap gap-2">
                   {#each ranges as range}
-                    <button class:active={metricsRange === range.value} class="secondary-button range-button" type="button" disabled={metricsLoading} aria-busy={metricsLoading && metricsRange === range.value} onclick={async () => { metricsRange = range.value; await loadMetrics(); }}>
+                    <button class={['secondary-button range-button', { active: metricsRange === range.value }]} type="button" disabled={metricsLoading} aria-busy={metricsLoading && metricsRange === range.value} onclick={async () => { metricsRange = range.value; await loadMetrics(); }}>
                       {range.label}
                     </button>
                   {/each}
@@ -855,8 +853,7 @@
                 <span class="pagination-ellipsis" aria-hidden="true">...</span>
               {:else}
                 <button
-                  class:active={item === currentPageNumber}
-                  class="page-number-button"
+                  class={['page-number-button', { active: item === currentPageNumber }]}
                   type="button"
                   aria-label={`Page ${item}`}
                   aria-current={item === currentPageNumber ? 'page' : undefined}
