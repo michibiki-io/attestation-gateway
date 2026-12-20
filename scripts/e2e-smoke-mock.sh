@@ -9,6 +9,7 @@ fi
 
 TMP_DIR="$(mktemp -d)"
 EXCHANGE_REQUEST_ID="e2e-exchange-${TMP_DIR##*/}"
+FAILED_EXCHANGE_REQUEST_ID="${EXCHANGE_REQUEST_ID}-failed"
 HTTP_STATUS=""
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
@@ -104,7 +105,9 @@ PY
 
 assert_exchange_audited() {
   local file="$1"
-  python3 - "$file" "${EXCHANGE_REQUEST_ID}" <<'PY'
+  local request_id="$2"
+  local status="$3"
+  python3 - "$file" "$request_id" "$status" <<'PY'
 import json
 import sys
 
@@ -113,26 +116,28 @@ with open(sys.argv[1], encoding="utf-8") as fh:
 if not any(
     item.get("requestId") == sys.argv[2]
     and item.get("action") == "exchange.request"
-    and item.get("statusCode") == 200
+    and item.get("statusCode") == int(sys.argv[3])
     for item in data.get("items") or []
 ):
-    raise SystemExit(f"audit events did not include the successful exchange {sys.argv[2]}")
+    raise SystemExit(f"audit events did not include exchange {sys.argv[2]} with status {sys.argv[3]}")
 PY
 }
 
 wait_for_exchange_audit() {
   local outfile="$1"
+  local request_id="$2"
+  local status="$3"
   local attempt
   for attempt in $(seq 1 30); do
-    run_curl "${outfile}" GET "${BASE_URL}/appcheck/_admin/api/v1/audit-events?request_id=${EXCHANGE_REQUEST_ID}" "${ADMIN_HEADERS[@]}"
-    if [[ "${HTTP_STATUS}" == "200" ]] && assert_exchange_audited "${outfile}" 2>/dev/null; then
-      echo "admin audit exchange ${EXCHANGE_REQUEST_ID}: OK"
+    run_curl "${outfile}" GET "${BASE_URL}/appcheck/_admin/api/v1/audit-events?request_id=${request_id}" "${ADMIN_HEADERS[@]}"
+    if [[ "${HTTP_STATUS}" == "200" ]] && assert_exchange_audited "${outfile}" "${request_id}" "${status}" 2>/dev/null; then
+      echo "admin audit exchange ${request_id}: OK"
       return 0
     fi
     sleep 1
   done
   assert_status "200" "${HTTP_STATUS}" "admin audit"
-  assert_exchange_audited "${outfile}"
+  assert_exchange_audited "${outfile}" "${request_id}" "${status}"
 }
 
 wait_for_request_metrics() {
@@ -194,6 +199,7 @@ cat > "${TMP_DIR}/exchange-fail.json" <<'JSON'
 JSON
 run_curl "${TMP_DIR}/exchange-fail.out" POST "${BASE_URL}/appcheck/api/v1/exchange" \
   -H "Content-Type: application/json" \
+  -H "X-Request-ID: ${FAILED_EXCHANGE_REQUEST_ID}" \
   --data-binary @"${TMP_DIR}/exchange-fail.json"
 assert_status "400" "${HTTP_STATUS}" "exchange invalid token"
 echo "exchange invalid token: HTTP 400"
@@ -219,7 +225,10 @@ echo "admin dashboard: HTTP 200"
 
 wait_for_request_metrics
 
-wait_for_exchange_audit "${TMP_DIR}/exchange-audit.out"
+wait_for_exchange_audit "${TMP_DIR}/exchange-audit.out" "${EXCHANGE_REQUEST_ID}" "200"
+assert_audit_sanitized "${TMP_DIR}/exchange-audit.out"
+wait_for_exchange_audit "${TMP_DIR}/failed-exchange-audit.out" "${FAILED_EXCHANGE_REQUEST_ID}" "400"
+assert_audit_sanitized "${TMP_DIR}/failed-exchange-audit.out"
 run_curl "${TMP_DIR}/admin-audit.out" GET "${BASE_URL}/appcheck/_admin/api/v1/audit-events?limit=20" "${ADMIN_HEADERS[@]}"
 assert_status "200" "${HTTP_STATUS}" "admin audit"
 assert_audit_sanitized "${TMP_DIR}/admin-audit.out"
