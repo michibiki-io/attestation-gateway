@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,20 +19,65 @@ import (
 	"github.com/michibiki-io/attestation-gateway/internal/turnstile"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
-	oauthjwt "golang.org/x/oauth2/jwt"
 )
 
 type firebaseIssuer struct {
 	key           *rsa.PrivateKey
-	oauth         *oauthjwt.Config
+	email         string
+	fetchToken    func(context.Context) (*oauth2.Token, error)
 	http          *http.Client
 	resource, app string
 	ttlMillis     int64
+
+	tokenMu    sync.Mutex
+	token      *oauth2.Token
+	refreshing chan struct{}
+}
+
+func (f *firebaseIssuer) accessToken(ctx context.Context) (*oauth2.Token, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f.tokenMu.Lock()
+		if f.token.Valid() {
+			token := f.token
+			f.tokenMu.Unlock()
+			return token, nil
+		}
+		if active := f.refreshing; active != nil {
+			f.tokenMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-active:
+				continue
+			}
+		}
+		active := make(chan struct{})
+		f.refreshing = active
+		f.tokenMu.Unlock()
+
+		token, err := f.fetchToken(ctx)
+		f.tokenMu.Lock()
+		if err == nil && token.Valid() {
+			f.token = token
+		} else if err == nil {
+			err = errors.New("Firebase OAuth returned an invalid token")
+		}
+		f.refreshing = nil
+		close(active)
+		f.tokenMu.Unlock()
+		return token, err
+	}
 }
 
 func (f *firebaseIssuer) Exchange(ctx context.Context, single bool) (*firebaseappcheck.ExchangeResult, error) {
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, f.http)
-	adapter, err := firebaseappcheck.NewClient(f.http, f.oauth.TokenSource(ctx), f.key, f.oauth.Email,
+	token, err := f.accessToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	adapter, err := firebaseappcheck.NewClient(f.http, oauth2.StaticTokenSource(token), f.key, f.email,
 		f.resource, f.app, firebaseappcheck.CustomTokenOptions{TTLMillis: &f.ttlMillis}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		return nil, err
@@ -71,8 +117,14 @@ func (c *Config) adapters() (map[string]turnstile.Verifier, map[string]firebasea
 		if err != nil {
 			return nil, nil, errors.New("Firebase OAuth configuration is invalid")
 		}
-		firebase[id] = &firebaseIssuer{key: signingKey, oauth: tokenSource, http: client, resource: "projects/" + f.ProjectID + "/apps/" + f.AppID,
-			app: f.AppID, ttlMillis: time.Duration(f.TTL).Milliseconds()}
+		firebase[id] = &firebaseIssuer{
+			key: signingKey, email: tokenSource.Email, http: client, resource: "projects/" + f.ProjectID + "/apps/" + f.AppID,
+			app: f.AppID, ttlMillis: time.Duration(f.TTL).Milliseconds(),
+			fetchToken: func(ctx context.Context) (*oauth2.Token, error) {
+				ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
+				return tokenSource.TokenSource(ctx).Token()
+			},
+		}
 	}
 	return providers, firebase, nil
 }
@@ -89,13 +141,23 @@ func Run(ctx context.Context, c *Config, store audit.DecisionStore, out io.Write
 		defer replay.Close()
 	}
 	events := make(chan audit.Decision, 1024)
-	var full atomic.Uint64
+	var full, shutdownDrops atomic.Uint64
+	var eventMu sync.Mutex
+	closed := false
 	var gateway *Gateway
 	gateway, err = New(c, providers, firebase, replayStore, func(e audit.Decision) {
+		eventMu.Lock()
+		if closed {
+			eventMu.Unlock()
+			gateway.auditDrop("shutdown", shutdownDrops.Add(1))
+			return
+		}
 		select {
 		case events <- e:
+			eventMu.Unlock()
 		default:
-			gateway.Operation("audit.drop", "error", map[string]any{"reason": "queue_full", "audit_dropped_total": full.Add(1)})
+			eventMu.Unlock()
+			gateway.auditDrop("queue_full", full.Add(1))
 		}
 	}, out)
 	if err != nil {
@@ -121,9 +183,10 @@ func Run(ctx context.Context, c *Config, store audit.DecisionStore, out io.Write
 	workerCtx, stop := context.WithCancel(context.Background())
 	defer stop()
 	workerDone := make(chan struct{})
+	shutdownAudit := make(chan time.Time, 1)
 	go func() {
 		defer close(workerDone)
-		gateway.auditWorker(workerCtx, store, events)
+		gateway.auditWorker(store, events, shutdownAudit, &shutdownDrops)
 	}()
 	if replay != nil {
 		go replay.Monitor(workerCtx, gateway.Operation)
@@ -155,6 +218,11 @@ func Run(ctx context.Context, c *Config, store audit.DecisionStore, out io.Write
 		err = errors.Join(err, e)
 	}
 	stop()
+	eventMu.Lock()
+	closed = true
+	shutdownAudit <- time.Now().Add(3 * time.Second)
+	close(events)
+	eventMu.Unlock()
 	<-workerDone
 	return err
 }
@@ -164,30 +232,59 @@ func newServer(handler http.Handler, requestTimeout time.Duration) *http.Server 
 		WriteTimeout: requestTimeout + time.Second, IdleTimeout: 60 * time.Second, ErrorLog: slog.NewLogLogger(slog.NewTextHandler(io.Discard, nil), slog.LevelError)}
 }
 
-func (g *Gateway) auditWorker(ctx context.Context, store audit.DecisionStore, events <-chan audit.Decision) {
+func (g *Gateway) auditDrop(reason string, total uint64) {
+	g.Operation("audit.drop", "error", map[string]any{"reason": reason, "audit_dropped_total": total})
+}
+
+func (g *Gateway) auditWorker(store audit.DecisionStore, events <-chan audit.Decision, shutdown <-chan time.Time, shutdownDrops *atomic.Uint64) {
 	prune := time.NewTicker(time.Hour)
 	defer prune.Stop()
 	var failed, unknown uint64
+	var deadline time.Time
 	for {
 		select {
-		case <-ctx.Done():
-			return
-		case event := <-events:
-			request, cancel := context.WithTimeout(ctx, 2*time.Second)
+		case deadline = <-shutdown:
+			shutdown = nil
+		default:
+		}
+		select {
+		case deadline = <-shutdown:
+			shutdown = nil
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
+			// A close may have become observable between the two selects.
+			select {
+			case deadline = <-shutdown:
+				shutdown = nil
+			default:
+			}
+			limit := time.Now().Add(2 * time.Second)
+			if !deadline.IsZero() {
+				if !time.Now().Before(deadline) {
+					g.auditDrop("shutdown", shutdownDrops.Add(uint64(len(events))+1))
+					return
+				}
+				if deadline.Before(limit) {
+					limit = deadline
+				}
+			}
+			request, cancel := context.WithDeadline(context.Background(), limit)
 			err := store.AppendDecision(request, event)
 			timedOut := request.Err() != nil
 			cancel()
 			if err != nil {
 				if timedOut {
 					unknown++
-					g.Operation("audit.drop", "error", map[string]any{"reason": "write_unknown", "audit_dropped_total": unknown})
+					g.auditDrop("write_unknown", unknown)
 				} else {
 					failed++
-					g.Operation("audit.drop", "error", map[string]any{"reason": "write_failed", "audit_dropped_total": failed})
+					g.auditDrop("write_failed", failed)
 				}
 			}
 		case <-prune.C:
-			request, cancel := context.WithTimeout(ctx, 2*time.Second)
+			request, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			err := store.PruneDecisions(request, g.now().AddDate(0, 0, -g.cfg.AuditRetention))
 			cancel()
 			if err != nil {
