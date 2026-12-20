@@ -34,7 +34,7 @@ jobs:
 
     steps:
       - name: Check out merge commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.merge_commit_sha }}
@@ -58,11 +58,17 @@ jobs:
 
       - name: Set up Helm
         if: steps.version.outputs.release_required == 'true'
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
 
       - name: Set up kind
         if: steps.version.outputs.release_required == 'true'
-        uses: engineerd/setup-kind@v0.6.2
+        uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.33.0
+          kubectl_version: v1.37.1
+          install_only: true
 
       - name: Run release integration e2e before release
         if: steps.version.outputs.release_required == 'true'
@@ -98,15 +104,15 @@ jobs:
 
       - name: Set up QEMU
         if: steps.version.outputs.release_required == 'true'
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@v4.4.0
 
       - name: Set up Docker Buildx
         if: steps.version.outputs.release_required == 'true'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@v4.4.1
 
       - name: Log in to GHCR
         if: steps.version.outputs.release_required == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -115,7 +121,7 @@ jobs:
       - name: Generate Docker metadata
         if: steps.version.outputs.release_required == 'true'
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@v6.2.0
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
@@ -125,7 +131,7 @@ jobs:
 
       - name: Build and push multi-arch image
         if: steps.version.outputs.release_required == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./Dockerfile
@@ -144,7 +150,9 @@ jobs:
 
       - name: Set up Helm
         if: steps.version.outputs.release_required == 'true'
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
 
       - name: Package Helm chart
         if: steps.version.outputs.release_required == 'true'
@@ -188,7 +196,7 @@ jobs:
 
       - name: Create or update GitHub Release
         if: steps.version.outputs.release_required == 'true'
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ steps.version.outputs.git_tag }}
           target_commitish: ${{ env.MERGE_COMMIT_SHA }}

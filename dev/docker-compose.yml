@@ -1,6 +1,6 @@
 services:
   traefik:
-    image: traefik:v3.3
+    image: traefik:v3.8.3
     container_name: dev-traefik
     command:
       - --entrypoints.web.address=:80
@@ -39,7 +39,7 @@ services:
       - traefik.http.services.appcheck.loadbalancer.server.port=8080
 
   backend:
-    image: traefik/whoami:v1.11
+    image: traefik/whoami:v1.12.0
     container_name: dev-backend
     networks:
       - devnet
@@ -54,7 +54,7 @@ services:
       - traefik.http.services.backend.loadbalancer.server.port=80
 
   frontend:
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     container_name: dev-frontend
     command: >
       /bin/sh -c '

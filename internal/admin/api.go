@@ -107,7 +107,7 @@ func (h *Handler) auditEvents(c *gin.Context) {
 		if limit <= 0 {
 			limit = 50
 		}
-		nextOffset := filter.Offset + limit
+		nextOffset := int64(filter.Offset) + int64(limit)
 		if nextOffset < page.Total {
 			nextCursor = nextOffset
 		}

@@ -83,7 +83,7 @@ type Filter struct {
 
 type Page struct {
 	Items      []Event `json:"items"`
-	Total      int     `json:"total,omitempty"`
+	Total      int64   `json:"total,omitempty"`
 	NextCursor string  `json:"nextCursor,omitempty"`
 	HasNext    bool    `json:"hasNext"`
 }

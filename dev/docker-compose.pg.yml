@@ -8,7 +8,7 @@ services:
         condition: service_healthy
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine
     container_name: dev-postgres
     environment:
       POSTGRES_DB: turnstile_appcheck_gateway

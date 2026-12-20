@@ -1,8 +1,10 @@
 <script lang="ts">
-  export let label: string;
+  import type { Snippet } from 'svelte';
+
+  let { label, children }: { label: string; children: Snippet } = $props();
 </script>
 
 <label class="floating-field">
-  <slot />
+  {@render children()}
   <span class="floating-label">{label}</span>
 </label>
