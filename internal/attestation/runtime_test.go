@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,6 +53,79 @@ func TestFirebaseIssuerReusesOAuthToken(t *testing.T) {
 	cancel()
 	if _, err = f.Exchange(cancelled, false); err == nil {
 		t.Fatal("adapter accepted a cancelled request")
+	}
+}
+
+func TestFirebaseOAuthSharedRefresh(t *testing.T) {
+	for _, failFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("first refresh fails=%t", failFirst), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			started, release := make(chan struct{}), make(chan struct{})
+			upstreamErr := errors.New("OAuth endpoint unavailable")
+			wantToken := &oauth2.Token{AccessToken: "fixture-access", Expiry: time.Now().Add(time.Hour)}
+			var calls atomic.Int32
+			f := &firebaseIssuer{fetchToken: func(ctx context.Context) (*oauth2.Token, error) {
+				if calls.Add(1) == 1 {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+					if failFirst {
+						return nil, upstreamErr
+					}
+				}
+				return wantToken, nil
+			}}
+			leader := make(chan error, 1)
+			go func() {
+				_, err := f.accessToken(ctx)
+				leader <- err
+			}()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("OAuth refresh did not start")
+			}
+			const waiters = 8
+			results := make(chan error, waiters)
+			for range waiters {
+				go func() {
+					token, err := f.accessToken(ctx)
+					if err == nil && token != wantToken {
+						err = errors.New("waiter did not receive the shared OAuth token")
+					}
+					results <- err
+				}()
+			}
+			short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+			defer stop()
+			if _, err := f.accessToken(short); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("waiter ignored its deadline: %v", err)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("got %d upstream requests during the first refresh, want 1", got)
+			}
+			close(release)
+			wantCalls := int32(1)
+			var wantErr error
+			if failFirst {
+				wantCalls, wantErr = 2, upstreamErr
+			}
+			if err := <-leader; !errors.Is(err, wantErr) {
+				t.Fatalf("first refresh returned %v, want %v", err, wantErr)
+			}
+			for range waiters {
+				if err := <-results; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := calls.Load(); got != wantCalls {
+				t.Fatalf("got %d upstream requests, want %d", got, wantCalls)
+			}
+		})
 	}
 }
 

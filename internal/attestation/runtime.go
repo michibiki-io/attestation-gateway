@@ -121,6 +121,8 @@ func (c *Config) adapters() (map[string]turnstile.Verifier, map[string]firebasea
 			key: signingKey, email: tokenSource.Email, http: client, resource: "projects/" + f.ProjectID + "/apps/" + f.AppID,
 			app: f.AppID, ttlMillis: time.Duration(f.TTL).Milliseconds(),
 			fetchToken: func(ctx context.Context) (*oauth2.Token, error) {
+				// The JWT token source sends its POST without ctx. The shared HTTP
+				// client's ProviderTimeout bounds the refresh, while waiters use their own contexts.
 				ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
 				return tokenSource.TokenSource(ctx).Token()
 			},
