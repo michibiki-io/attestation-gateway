@@ -1,81 +1,67 @@
 services:
-  traefik:
-    image: traefik:v3.8.3
-    container_name: dev-traefik
-    command:
-      - --entrypoints.web.address=:80
-      - --providers.docker=true
-      - --providers.docker.exposedbydefault=false
-      - --providers.docker.constraints=Label(`traefik.group`,`appcheck-dev`)
-      - --providers.file.filename=/etc/traefik/dynamic.yml
-      - --api.dashboard=true
-      - --log.level=INFO
-    ports:
-      - "${TRAEFIK_PORT:-8080}:80"
-      - "${TRAEFIK_DASHBOARD_PORT:-8088}:8080"
+  siteverify:
+    image: python:3.13.18-alpine3.24
+    command: ["python", "/devtools/siteverify.py"]
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
-    networks:
-      - devnet
-
-  turnstile-appcheck-gateway:
-    build:
-      context: ..
-      dockerfile: Dockerfile
-    container_name: turnstile-appcheck-gateway
-    env_file:
-      - ./.env
+      - ./siteverify.py:/devtools/siteverify.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/probe')"]
+      interval: 2s
+      timeout: 1s
+      retries: 15
+    networks: [devnet]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 1s
+      retries: 15
+    networks: [devnet]
+  attestation-gateway:
+    image: ${ATTESTATION_IMAGE:-attestation-gateway:dev}
+    build: ..
+    depends_on:
+      siteverify: {condition: service_healthy}
+      redis: {condition: service_healthy}
     environment:
-      - HTTP_ADDR=:8080
-    networks:
-      - devnet
-    labels:
-      - traefik.group=appcheck-dev
-      - traefik.enable=true
-      - traefik.http.routers.appcheck.rule=PathPrefix(`/appcheck`)
-      - traefik.http.routers.appcheck.entrypoints=web
-      - traefik.http.routers.appcheck.priority=100
-      - traefik.http.services.appcheck.loadbalancer.server.port=8080
-
+      ATTESTATION_ENV: test
+      ATTESTATION_ISSUER: https://attest.localhost
+      ATTESTATION_ACTIVE_KID: dev-key
+      ATTESTATION_PRIVATE_KEY_B64: "${ATTESTATION_PRIVATE_KEY_B64:?Run ./dev/check.sh or set a test signing key}"
+      ATTESTATION_APP_ID: dev
+      ATTESTATION_ORIGINS: http://localhost:8080
+      ATTESTATION_PROVIDER: turnstile
+      ATTESTATION_ACTION: submit
+      ATTESTATION_AUDIENCES: default
+      TURNSTILE_VERIFY_URL: http://siteverify:8080/turnstile/v0/siteverify
+      TURNSTILE_SECRET_KEY: dev-dummy
+      ATTESTATION_SINGLE_USE_ENABLED: "${ATTESTATION_SINGLE_USE_ENABLED:-true}"
+      REDIS_ADDR: redis:6379
+      REDIS_KEY_PREFIX: dev-attestation
+      AUDIT_DRIVER: "${AUDIT_DRIVER:-sqlite}"
+      AUDIT_DSN: "${AUDIT_DSN:-}"
+    networks: [devnet]
   backend:
-    image: traefik/whoami:v1.12.0
-    container_name: dev-backend
-    networks:
-      - devnet
-    labels:
-      - traefik.group=appcheck-dev
-      - traefik.enable=true
-      - traefik.http.routers.backend.rule=PathPrefix(`/backend`)
-      - traefik.http.routers.backend.entrypoints=web
-      - traefik.http.routers.backend.priority=90
-      - traefik.http.routers.backend.middlewares=appcheck-auth@file,backend-strip@docker
-      - traefik.http.middlewares.backend-strip.stripprefix.prefixes=/backend
-      - traefik.http.services.backend.loadbalancer.server.port=80
-
-  frontend:
-    image: nginx:1.30.9-alpine
-    container_name: dev-frontend
-    command: >
-      /bin/sh -c '
-      site_key_escaped=$$(printf "%s" "$${TURNSTILE_SITE_KEY:-}" | sed -e "s/[\/&]/\\\&/g");
-      sed "s/__TURNSTILE_SITE_KEY__/$${site_key_escaped}/g" /opt/frontend/index.html > /usr/share/nginx/html/index.html;
-      exec nginx -g "daemon off;";
-      '
-    environment:
-      - TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-}
+    image: python:3.13.18-alpine3.24
+    command: ["python", "/devtools/siteverify.py"]
     volumes:
-      - ./frontend:/opt/frontend:ro
-    networks:
-      - devnet
-    labels:
-      - traefik.group=appcheck-dev
-      - traefik.enable=true
-      - traefik.http.routers.frontend.rule=PathPrefix(`/`) && !PathPrefix(`/appcheck`) && !PathPrefix(`/backend`)
-      - traefik.http.routers.frontend.entrypoints=web
-      - traefik.http.routers.frontend.priority=1
-      - traefik.http.services.frontend.loadbalancer.server.port=80
-
+      - ./siteverify.py:/devtools/siteverify.py:ro
+    networks: [devnet]
+  frontend:
+    image: python:3.13.18-alpine3.24
+    command: ["python", "-m", "http.server", "8080", "--directory", "/site"]
+    volumes:
+      - ./frontend:/site:ro
+    networks: [devnet]
+  traefik:
+    image: traefik:v3.7.19
+    command: ["--entrypoints.web.address=:8080", "--providers.file.filename=/etc/traefik/dynamic.yml"]
+    volumes:
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [devnet]
 networks:
   devnet:
-    name: appcheck-devnet

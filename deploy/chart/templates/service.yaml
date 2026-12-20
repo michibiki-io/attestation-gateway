@@ -4,9 +4,9 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "turnstile-appcheck-gateway.fullname" . }}
+  name: {{ include "attestation-gateway.fullname" . }}
   labels:
-    {{- include "turnstile-appcheck-gateway.labels" . | nindent 4 }}
+    {{- include "attestation-gateway.labels" . | nindent 4 }}
   {{- with .Values.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -21,10 +21,16 @@ spec:
       protocol: TCP
   {{- else }}
   selector:
-    {{- include "turnstile-appcheck-gateway.selectorLabels" . | nindent 4 }}
+    {{- include "attestation-gateway.selectorLabels" . | nindent 4 }}
   ports:
     - name: http
       port: {{ .Values.service.port }}
       targetPort: http
       protocol: TCP
+    {{- if .Values.introspection.enabled }}
+    - name: introspection
+      port: {{ .Values.introspection.port }}
+      targetPort: introspection
+      protocol: TCP
+    {{- end }}
   {{- end }}

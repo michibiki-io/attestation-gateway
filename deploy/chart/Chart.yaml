@@ -1,12 +1,12 @@
 apiVersion: v2
-name: turnstile-appcheck-gateway
-description: Helm chart for deploying the Turnstile and Firebase App Check gateway
+name: attestation-gateway
+description: Helm chart for Attestation Gateway
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
-home: https://github.com/michibiki-io/turnstile-appcheck-gateway
+home: https://github.com/michibiki-io/attestation-gateway
 sources:
-  - https://github.com/michibiki-io/turnstile-appcheck-gateway
+  - https://github.com/michibiki-io/attestation-gateway
 keywords:
   - turnstile
   - firebase

@@ -1,8 +1,9 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/michibiki-io/turnstile-appcheck-gateway
+  repository: ghcr.io/michibiki-io/attestation-gateway
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -44,10 +45,10 @@ ingress:
   className: ""
   annotations: {}
   hosts:
-    - host: appcheck.example.com
+    - host: attest.example.com
       paths:
-        - path: /appcheck
-          pathType: Prefix
+        - path: /attestation/api/v1/exchange
+          pathType: Exact
   tls: []
 
 resources: {}
@@ -91,82 +92,34 @@ persistence:
     - ReadWriteOnce
   size: 1Gi
   annotations: {}
-  mountPath: /var/lib/turnstile-appcheck-gateway
+  mountPath: /var/lib/attestation-gateway
 
 config:
-  APPCHECK_SUBPATH: "/appcheck"
-  HTTP_ADDR: ":8080"
-  TURNSTILE_SITEVERIFY_URL: "https://challenges.cloudflare.com/turnstile/v0/siteverify"
-  LOG_LEVEL: "info"
-  REQUEST_TIMEOUT: "10s"
-  APPCHECK_TOKEN_TTL: "30m"
-  ALLOWED_EXCHANGE_ORIGINS: ""
-  TRUST_PROXY_HEADERS: "false"
-  VERIFY_HEADER_NAME: "X-Firebase-AppCheck"
-  VERIFY_SUCCESS_STATUS: "204"
-  VERIFY_FAILURE_STATUS: "401"
-  HEALTH_PATH: "/healthz"
-  READY_PATH: "/readyz"
+  ATTESTATION_ENV: production
+  ATTESTATION_SUBPATH: /attestation
+  ATTESTATION_ISSUER: https://attest.example.com
+  ATTESTATION_ACTIVE_KID: key-01
+  ATTESTATION_APP_ID: corporate
+  ATTESTATION_ORIGINS: https://www.example.com
+  ATTESTATION_AUDIENCES: api-a
 
-  FIREBASE_PROJECT_ID: ""
-  FIREBASE_APP_ID: ""
-  FIREBASE_APP_RESOURCE: ""
-
-  ADMIN_DASHBOARD_ENABLED: "true"
-  ADMIN_BASE_PATH: "/admin"
-  ADMIN_AUDIT_TIMESTAMP_FORMAT: "2006-01-02 15:04:05 MST"
-  ADMIN_AUDIT_TIMESTAMP_TIMEZONE: "Asia/Tokyo"
-  ADMIN_AUTH_MODE: "header"
-  ADMIN_AUTH_USER_HEADER: "X-Forwarded-User"
-  ADMIN_AUTH_EMAIL_HEADER: "X-Forwarded-Email"
-  ADMIN_AUTH_GROUPS_HEADER: "X-Forwarded-Groups"
-  ADMIN_ALLOWED_USERS: ""
-  ADMIN_ALLOWED_GROUPS: "gateway-admins"
-
-  AUDIT_ENABLED: "true"
-  AUDIT_STORAGE_TYPE: "sqlite"
-  # Prefer secrets.AUDIT_DSN for PostgreSQL/MariaDB/MySQL because DSNs often
-  # contain credentials. config.AUDIT_DSN remains available for non-sensitive
-  # SQLite DSN overrides and backward compatibility.
-  AUDIT_DSN: ""
-  AUDIT_SQLITE_PATH: "/var/lib/turnstile-appcheck-gateway/audit.db"
-  AUDIT_DB_MAX_OPEN_CONNS: ""
-  AUDIT_DB_MAX_IDLE_CONNS: ""
-  AUDIT_DB_CONN_MAX_LIFETIME: ""
-  AUDIT_DB_CONN_MAX_IDLE_TIME: ""
-  AUDIT_ASYNC_ENABLED: "true"
-  AUDIT_CHANNEL_SIZE: "50000"
-  AUDIT_BATCH_SIZE: "1000"
-  AUDIT_FLUSH_INTERVAL: "100ms"
-  AUDIT_SHUTDOWN_FLUSH_TIMEOUT: "5s"
-  AUDIT_DROP_ON_FULL: "true"
-  AUDIT_ENQUEUE_TIMEOUT: "5ms"
-  AUDIT_CRITICAL_ENQUEUE_TIMEOUT: "50ms"
-  AUDIT_RETRY_MAX_ATTEMPTS: "3"
-  AUDIT_RETRY_INITIAL_BACKOFF: "100ms"
-  AUDIT_RETRY_MAX_BACKOFF: "2s"
-  AUDIT_PUBLIC_MODE: "failure_step"
-  AUDIT_VERIFY_SUCCESS_SAMPLE_RATE: "0.0"
-  AUDIT_VERIFY_FAILURE_SAMPLE_RATE: "1.0"
-  AUDIT_EXCHANGE_SUCCESS_SAMPLE_RATE: "1.0"
-  AUDIT_EXCHANGE_FAILURE_SAMPLE_RATE: "1.0"
-  AUDIT_RETENTION_DAYS: "90"
-  AUDIT_PRUNE_INTERVAL: "24h"
-
-  RATE_LIMIT_ENABLED: "true"
-  RATE_LIMIT_REQUESTS: "120"
-  RATE_LIMIT_WINDOW: "1m"
-
-secrets:
-  TURNSTILE_SECRET_KEY: ""
-  GOOGLE_SERVICE_ACCOUNT_JSON: ""
-  GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: ""
-  # Recommended for PostgreSQL/MariaDB/MySQL audit storage.
-  AUDIT_DSN: ""
-
+# Map of options for a mounted YAML configuration. Use {} for environment-only configuration.
+gatewayConfig: {}
+# Keys listed here are individually read from the existing Secret.
 existingSecret: ""
+secretKeys:
+  - TURNSTILE_SECRET_KEY
+  - ATTESTATION_PRIVATE_KEY_B64
+# Enable when gatewayConfig.introspection is enabled. Port must match its tls.addr.
+introspection:
+  enabled: false
+  port: 8443
+  from: []
+
+networkPolicy:
+  enabled: false
+  httpFrom: []
 
 extraEnv: []
-extraEnvFrom: []
 extraVolumes: []
 extraVolumeMounts: []

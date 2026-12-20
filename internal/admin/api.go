@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit"
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/version"
+	"github.com/michibiki-io/attestation-gateway/internal/audit"
+	"github.com/michibiki-io/attestation-gateway/internal/version"
 )
 
 func (h *Handler) me(c *gin.Context) {
@@ -183,7 +183,7 @@ func commitURL(commit string) string {
 	if commit == "" || commit == "unknown" {
 		return ""
 	}
-	return "https://github.com/michibiki-io/turnstile-appcheck-gateway/commit/" + commit
+	return "https://github.com/michibiki-io/attestation-gateway/commit/" + commit
 }
 
 func releaseTagURL(buildVersion string) string {
@@ -204,7 +204,7 @@ func releaseTagURL(buildVersion string) string {
 			return ""
 		}
 	}
-	return "https://github.com/michibiki-io/turnstile-appcheck-gateway/releases/tag/" + tag
+	return "https://github.com/michibiki-io/attestation-gateway/releases/tag/" + tag
 }
 
 func (h *Handler) auditReset(c *gin.Context) {

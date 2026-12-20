@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-const THEME_STORAGE_KEY = 'turnstile-appcheck-gateway.theme';
+const THEME_STORAGE_KEY = 'attestation-gateway.theme';
 
 export const supportedThemeModes = Object.freeze(['system', 'light', 'dark'] as const);
 export const themePreference = writable<ThemeMode>('system');

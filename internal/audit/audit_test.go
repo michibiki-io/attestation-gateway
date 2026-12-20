@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit"
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit/storage/bunrepo"
+	"github.com/michibiki-io/attestation-gateway/internal/audit"
+	"github.com/michibiki-io/attestation-gateway/internal/audit/storage/bunrepo"
 )
 
 func TestStoreListFilteringPaginationMetricsAndReset(t *testing.T) {

@@ -1,5 +1,5 @@
 {
-  "name": "turnstile-appcheck-gateway-admin-dashboard",
+  "name": "attestation-gateway-admin-dashboard",
   "private": true,
   "version": "0.0.0",
   "type": "module",

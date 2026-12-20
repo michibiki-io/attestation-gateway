@@ -1,9 +1,9 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "turnstile-appcheck-gateway.fullname" . }}
+  name: {{ include "attestation-gateway.fullname" . }}
   labels:
-    {{- include "turnstile-appcheck-gateway.labels" . | nindent 4 }}
+    {{- include "attestation-gateway.labels" . | nindent 4 }}
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
@@ -14,25 +14,22 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      {{- include "turnstile-appcheck-gateway.selectorLabels" . | nindent 6 }}
+      {{- include "attestation-gateway.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        {{- if not .Values.existingSecret }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
-        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
-        {{- include "turnstile-appcheck-gateway.selectorLabels" . | nindent 8 }}
+        {{- include "attestation-gateway.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
-      serviceAccountName: {{ include "turnstile-appcheck-gateway.serviceAccountName" . }}
+      serviceAccountName: {{ include "attestation-gateway.serviceAccountName" . }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -41,25 +38,44 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
-        - name: {{ include "turnstile-appcheck-gateway.name" . }}
-          {{- $defaultLivenessProbe := dict "httpGet" (dict "path" (include "turnstile-appcheck-gateway.healthPath" .) "port" "http") "initialDelaySeconds" 10 "periodSeconds" 10 "timeoutSeconds" 2 "failureThreshold" 3 }}
-          {{- $defaultReadinessProbe := dict "httpGet" (dict "path" (include "turnstile-appcheck-gateway.readyPath" .) "port" "http") "initialDelaySeconds" 5 "periodSeconds" 5 "timeoutSeconds" 2 "failureThreshold" 3 }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        - name: {{ include "attestation-gateway.name" . }}
+          {{- $defaultLivenessProbe := dict "httpGet" (dict "path" (include "attestation-gateway.healthPath" .) "port" "http") "initialDelaySeconds" 10 "periodSeconds" 10 "timeoutSeconds" 2 "failureThreshold" 3 }}
+          {{- $defaultReadinessProbe := dict "httpGet" (dict "path" (include "attestation-gateway.readyPath" .) "port" "http") "initialDelaySeconds" 5 "periodSeconds" 5 "timeoutSeconds" 2 "failureThreshold" 3 }}
+          image: {{ if .Values.image.digest }}{{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}{{ else }}{{ printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) | quote }}{{ end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
-          envFrom:
-            - configMapRef:
-                name: {{ include "turnstile-appcheck-gateway.configMapName" . }}
-            - secretRef:
-                name: {{ include "turnstile-appcheck-gateway.secretName" . }}
-            {{- with .Values.extraEnvFrom }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          {{- with .Values.extraEnv }}
+          {{- if .Values.introspection.enabled }}
+            - name: introspection
+              containerPort: {{ .Values.introspection.port }}
+              protocol: TCP
+          {{- end }}
           env:
+          {{- $config := deepCopy .Values.config }}
+          {{- if .Values.gatewayConfig }}
+          {{- range $name := list "ATTESTATION_APP_ID" "ATTESTATION_ORIGINS" "ATTESTATION_AUDIENCES" "ATTESTATION_PROVIDER" "ATTESTATION_ACTION" "TURNSTILE_VERIFY_URL" "ATTESTATION_SUBPATH" "ATTESTATION_ISSUER" "ATTESTATION_ACTIVE_KID" }}
+          {{- $_ := unset $config $name }}
+          {{- end }}
+            - name: ATTESTATION_CONFIG_FILE
+              value: /etc/attestation/config.yaml
+          {{- end }}
+          {{- range $key := keys $config | sortAlpha }}
+            - name: {{ $key }}
+              value: {{ index $config $key | quote }}
+          {{- end }}
+          {{- if .Values.secretKeys }}
+          {{- $secret := required "existingSecret is required when secretKeys is configured" .Values.existingSecret }}
+          {{- range .Values.secretKeys }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ . }}
+          {{- end }}
+          {{- end }}
+          {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
           {{- end }}
           securityContext:
@@ -69,7 +85,7 @@ spec:
           readinessProbe:
             {{- toYaml (mergeOverwrite (deepCopy $defaultReadinessProbe) .Values.readinessProbe) | nindent 12 }}
           {{- with .Values.startupProbe }}
-          {{- $defaultStartupProbe := dict "httpGet" (dict "path" (include "turnstile-appcheck-gateway.healthPath" $) "port" "http") }}
+          {{- $defaultStartupProbe := dict "httpGet" (dict "path" (include "attestation-gateway.healthPath" $) "port" "http") }}
           startupProbe:
             {{- toYaml (mergeOverwrite (deepCopy $defaultStartupProbe) .) | nindent 12 }}
           {{- end }}
@@ -81,7 +97,12 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: data
-              mountPath: {{ include "turnstile-appcheck-gateway.dataMountPath" . }}
+              mountPath: {{ include "attestation-gateway.dataMountPath" . }}
+            {{- if .Values.gatewayConfig }}
+            - name: config
+              mountPath: /etc/attestation
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -91,10 +112,15 @@ spec:
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ include "turnstile-appcheck-gateway.pvcName" . }}
+            claimName: {{ include "attestation-gateway.pvcName" . }}
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if .Values.gatewayConfig }}
+        - name: config
+          configMap:
+            name: {{ include "attestation-gateway.configMapName" . }}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

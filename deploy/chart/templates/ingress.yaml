@@ -2,9 +2,9 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "turnstile-appcheck-gateway.fullname" . }}
+  name: {{ include "attestation-gateway.fullname" . }}
   labels:
-    {{- include "turnstile-appcheck-gateway.labels" . | nindent 4 }}
+    {{- include "attestation-gateway.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -18,13 +18,17 @@ spec:
     - host: {{ $host.host | quote }}
       http:
         paths:
-          {{- $paths := $host.paths | default (list (dict "path" (include "turnstile-appcheck-gateway.appCheckSubpath" $) "pathType" "Prefix")) }}
+          {{- $paths := $host.paths | default (list (dict "path" (printf "%s/api/v1/exchange" (include "attestation-gateway.appCheckSubpath" $)) "pathType" "Exact")) }}
           {{- range $path := $paths }}
+          {{- $exchange := printf "%s/api/v1/exchange" (include "attestation-gateway.appCheckSubpath" $) }}
+          {{- if or (ne $path.path $exchange) (ne $path.pathType "Exact") }}
+          {{- fail "public ingress can only expose the exact exchange path" }}
+          {{- end }}
           - path: {{ $path.path }}
             pathType: {{ $path.pathType }}
             backend:
               service:
-                name: {{ include "turnstile-appcheck-gateway.fullname" $ }}
+                name: {{ include "attestation-gateway.fullname" $ }}
                 port:
                   name: http
           {{- end }}

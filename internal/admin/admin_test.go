@@ -13,9 +13,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit"
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/audit/storage/bunrepo"
-	"github.com/michibiki-io/turnstile-appcheck-gateway/internal/config"
+	"github.com/michibiki-io/attestation-gateway/internal/audit"
+	"github.com/michibiki-io/attestation-gateway/internal/audit/storage/bunrepo"
+	"github.com/michibiki-io/attestation-gateway/internal/config"
 )
 
 func TestHeaderAuthAllowDenyAndMe(t *testing.T) {
@@ -68,12 +68,12 @@ func TestReleaseTagURL(t *testing.T) {
 		{
 			name:  "docker tag version",
 			value: "1.2.3",
-			want:  "https://github.com/michibiki-io/turnstile-appcheck-gateway/releases/tag/v1.2.3",
+			want:  "https://github.com/michibiki-io/attestation-gateway/releases/tag/v1.2.3",
 		},
 		{
 			name:  "git tag version",
 			value: "v1.2.3",
-			want:  "https://github.com/michibiki-io/turnstile-appcheck-gateway/releases/tag/v1.2.3",
+			want:  "https://github.com/michibiki-io/attestation-gateway/releases/tag/v1.2.3",
 		},
 		{name: "dev", value: "dev", want: ""},
 		{name: "non semver", value: "main", want: ""},
