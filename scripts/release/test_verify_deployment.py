@@ -26,7 +26,25 @@ class DeploymentTest(unittest.TestCase):
             {"name": "ATTESTATION_ORIGINS", "value": "https://www.example.test"},
             {"name": "ATTESTATION_AUDIENCES", "value": "api-a"},
         ]}
-        self.manifest = [{"kind": "Deployment", "spec": {"template": {"spec": {"containers": [self.pod]}}}}]
+        self.ingress = {
+            "apiVersion": "traefik.io/v1alpha1", "kind": "IngressRoute",
+            "metadata": {"name": "api", "annotations": {
+                "attestation-gateway.io/audience": "api-a",
+                "attestation-gateway.io/verification": "introspection",
+            }},
+            "spec": {"routes": [{"match": "Path(`/backend`)", "services": [{"name": "backend", "port": 80}],
+                                 "middlewares": [{"name": "cors"}]}]},
+        }
+        self.manifest = [
+            {"kind": "Deployment", "spec": {"template": {"spec": {"containers": [self.pod]}}}},
+            {"apiVersion": "traefik.io/v1alpha1", "kind": "Middleware", "metadata": {"name": "cors"},
+             "spec": {"headers": {"accessControlAllowOriginList": ["https://www.example.test"]}}},
+            {"apiVersion": "traefik.io/v1alpha1", "kind": "Middleware", "metadata": {"name": "auth"},
+             "spec": {"forwardAuth": {"address": "http://attestation-gateway:8080/attestation/api/v1/verify/api-a"}}},
+            {"apiVersion": "traefik.io/v1alpha1", "kind": "Middleware", "metadata": {"name": "chain"},
+             "spec": {"chain": {"middlewares": [{"name": "cors"}, {"name": "auth"}]}}},
+            self.ingress,
+        ]
 
     def validate(self, staging=None):
         VERIFY.validate("test", "cluster-id", self.registry, self.release, self.manifest, staging)
@@ -53,6 +71,18 @@ class DeploymentTest(unittest.TestCase):
                 self.pod.clear()
                 self.pod.update(original_pod)
                 self.registry = original_registry
+
+    def test_forward_auth_coverage_requires_route_binding(self):
+        self.ingress["metadata"]["annotations"]["attestation-gateway.io/verification"] = "forward-auth"
+        route = self.ingress["spec"]["routes"][0]
+        route["middlewares"] = [{"name": "chain"}]
+        self.validate()
+        route["middlewares"] = []
+        with self.assertRaises(SystemExit):
+            self.validate()
+        route["middlewares"] = [{"name": "cors"}]
+        with self.assertRaises(SystemExit):
+            self.validate()
 
     def test_production_requires_exact_successful_staging(self):
         self.registry["targets"][0]["environment"] = "production"

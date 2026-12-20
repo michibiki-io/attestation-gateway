@@ -61,30 +61,55 @@ def gateway_policy(env, objects):
     return policy
 
 
-def check_middleware(objects, expected):
-    middlewares = {o["metadata"]["name"]: o["spec"] for o in objects
-                   if o.get("kind") == "Middleware" and o.get("apiVersion", "").startswith("traefik.io/")}
-    seen = set()
-    for name, middleware in middlewares.items():
-        chain = middleware.get("chain", {}).get("middlewares", [])
-        if not chain:
+def check_routes(objects, expected, direct, namespace):
+    traefik = [o for o in objects if o.get("apiVersion", "").startswith("traefik.io/")]
+    middlewares = {o["metadata"]["name"]: o["spec"] for o in traefik
+                   if o.get("kind") == "Middleware"}
+    require(len(middlewares) == sum(o.get("kind") == "Middleware" for o in traefik),
+            "duplicate rendered Middleware")
+
+    def attached(refs, seen):
+        for ref in refs:
+            name = ref["name"]
+            require(ref.get("namespace", namespace) == namespace
+                    and name in middlewares and name not in seen,
+                    f"missing, cross-namespace or cyclic Middleware reference: {name}")
+            rule = middlewares[name]
+            if "chain" in rule:
+                yield from attached(rule["chain"]["middlewares"], seen | {name})
+            else:
+                yield rule
+
+    audiences = set()
+    for obj in traefik:
+        if obj.get("kind") != "IngressRoute":
             continue
-        refs = [middlewares.get(item["name"], {}) for item in chain]
-        auth = [r["forwardAuth"]["address"] for r in refs if "forwardAuth" in r]
-        cors = [r["headers"]["accessControlAllowOriginList"] for r in refs
-                if "accessControlAllowOriginList" in r.get("headers", {})]
-        if not auth:
-            audience = middleware.get("chain", {}).get("audience")
-            require(not audience, "unsupported audience annotation in Traefik chain")
-            continue
-        require(len(auth) == 1 and len(cors) == 1, f"invalid protection chain {name}")
-        target = urlsplit(auth[0]).path
-        audience = target.rsplit("/", 1)[-1]
-        require("/api/v1/verify/" in target and audience in expected
-                and {canonical_origin(o) for o in cors[0]} == expected[audience],
-                f"ForwardAuth audience or CORS coverage mismatch for {name}")
-        seen.add(audience)
-    return seen
+        name = obj["metadata"]["name"]
+        annotations = obj["metadata"].get("annotations", {})
+        audience = annotations.get("attestation-gateway.io/audience")
+        mode = annotations.get("attestation-gateway.io/verification", "forward-auth")
+        require(audience in expected and mode in {"forward-auth", "introspection"},
+                f"route {name} lacks a configured attestation audience or verification mode")
+        routes = obj["spec"].get("routes", [])
+        require(bool(routes), f"route {name} has no API rules")
+        for route in routes:
+            require(bool(route.get("match")) and bool(route.get("services")), f"route {name} is incomplete")
+            rules = list(attached(route.get("middlewares", []), set()))
+            auth = [(idx, r["forwardAuth"]["address"]) for idx, r in enumerate(rules) if "forwardAuth" in r]
+            cors = [(idx, r["headers"]["accessControlAllowOriginList"]) for idx, r in enumerate(rules)
+                    if "accessControlAllowOriginList" in r.get("headers", {})]
+            require(len(cors) == 1 and {canonical_origin(o) for o in cors[0][1]} == expected[audience],
+                    f"attached CORS policy differs for route {name}")
+            if mode == "introspection":
+                require(not auth and audience in direct, f"direct verification is not registered for route {name}")
+            else:
+                require(len(auth) == 1 and cors[0][0] < auth[0][0],
+                        f"route {name} requires an attached ForwardAuth after CORS")
+                target = urlsplit(auth[0][1]).path
+                require(target.endswith(f"/api/v1/verify/{audience}"),
+                        f"attached ForwardAuth audience differs for route {name}")
+        audiences.add(audience)
+    return audiences
 
 
 def validate_staging(path, digest):
@@ -133,12 +158,12 @@ def validate(namespace, cluster, registry, release, rendered, staging):
                 policy = {}
     require(policy is not None, "rendered manifest contains no Gateway Deployment")
     if target[0] != "test":
-        seen = check_middleware(rendered, policy)
         direct = registry.get("directAudiences", {})
         require(isinstance(direct, dict) and all(
             o in policy and {canonical_origin(a) for a in entries} == policy[o]
             for o, entries in direct.items()), "configured backend CORS policy differs from Gateway origins")
-        require(seen | set(direct) == set(policy), "not every audience has an inspectable public API policy")
+        seen = check_routes(rendered, policy, direct, namespace)
+        require(seen == set(policy), "not every audience has an attached public API policy")
     if target[0] == "production":
         require(bool(staging), "staging evidence is required")
         validate_staging(staging, digest)

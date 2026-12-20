@@ -7,7 +7,7 @@ Protect both GitHub deployment environments. Only the deployment workflow identi
 - `ATTESTATION_CLUSTER`: UID of the target's `kube-system` namespace.
 - `ATTESTATION_NAMESPACE`: target namespace.
 - `ATTESTATION_REGISTRY`: trusted JSON with `targets` entries containing `cluster`, `namespace`, and `environment`. Backends using direct verification record their audience and explicit CORS list in the `directAudiences` object.
-- `ATTESTATION_MIDDLEWARE`: Traefik Middleware and routes for the corresponding protected APIs, including a chain per ForwardAuth audience.
+- `ATTESTATION_MIDDLEWARE`: Traefik Middleware and IngressRoute resources for the corresponding protected APIs. Every IngressRoute in this input is a protected API route. Set the annotation `attestation-gateway.io/audience` on each with its configured audience and refer to the actual Middleware chain from each rule. Use `attestation-gateway.io/verification: introspection` for a backend that performs direct verification. Its route still needs attached CORS, and the audience must appear in `directAudiences`.
 - `ATTESTATION_KUBECONFIG` and `ATTESTATION_HELM_VALUES`: environment secrets for the deployment connection and values. Keep app credentials in mounted Kubernetes Secrets.
 
 Run the staging deployment first. Use actual Turnstile widgets at two owned HTTPS sites registered in the widget. Keep the expected policy fixed to site A and the configured action. Each test uses fresh evidence. Record the status and audit outcomes for the accepted case, a site mismatch, and an action mismatch. Store the protected record as production environment variable `ATTESTATION_STAGING`.
