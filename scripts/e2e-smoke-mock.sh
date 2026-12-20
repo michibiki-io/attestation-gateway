@@ -124,7 +124,7 @@ wait_for_exchange_audit() {
   local outfile="$1"
   local attempt
   for attempt in $(seq 1 30); do
-    run_curl "${outfile}" GET "${BASE_URL}/appcheck/_admin/api/v1/audit-events?limit=20" "${ADMIN_HEADERS[@]}"
+    run_curl "${outfile}" GET "${BASE_URL}/appcheck/_admin/api/v1/audit-events?request_id=${EXCHANGE_REQUEST_ID}" "${ADMIN_HEADERS[@]}"
     if [[ "${HTTP_STATUS}" == "200" ]] && assert_exchange_audited "${outfile}" 2>/dev/null; then
       echo "admin audit exchange ${EXCHANGE_REQUEST_ID}: OK"
       return 0
@@ -219,6 +219,8 @@ echo "admin dashboard: HTTP 200"
 
 wait_for_request_metrics
 
-wait_for_exchange_audit "${TMP_DIR}/admin-audit.out"
+wait_for_exchange_audit "${TMP_DIR}/exchange-audit.out"
+run_curl "${TMP_DIR}/admin-audit.out" GET "${BASE_URL}/appcheck/_admin/api/v1/audit-events?limit=20" "${ADMIN_HEADERS[@]}"
+assert_status "200" "${HTTP_STATUS}" "admin audit"
 assert_audit_sanitized "${TMP_DIR}/admin-audit.out"
 echo "admin audit sanitization: OK"
