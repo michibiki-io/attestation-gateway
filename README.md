@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/attestation-gateway-dark.svg">
+    <img src="docs/images/attestation-gateway-logo.svg" alt="Attestation Gateway" width="420">
+  </picture>
+</p>
+
 # Attestation Gateway
 
 ## Table of Contents / 目次
