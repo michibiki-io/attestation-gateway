@@ -4,7 +4,12 @@
   "properties": {
     "replicaCount": { "type": "integer", "minimum": 1 },
     "config": { "type": "object", "additionalProperties": { "type": ["string", "boolean", "integer"] } },
-    "gatewayConfig": { "type": "object" },
+    "gatewayConfig": {
+      "type": "object",
+      "properties": {
+        "allowEmptyRegistrations": { "type": "boolean" }
+      }
+    },
     "existingSecret": { "type": "string" },
     "secretKeys": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" } },
     "image": {

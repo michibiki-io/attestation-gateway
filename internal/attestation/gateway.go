@@ -142,11 +142,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == g.cfg.HealthPath:
 		respond(w, 200, map[string]string{"status": "ok"})
 	case r.Method == http.MethodGet && r.URL.Path == g.cfg.ReadyPath:
-		if g.cfg.allSingleUse && !g.replay.Available() {
-			respond(w, 503, map[string]string{"status": "unavailable"})
+		if g.cfg.standby {
+			respond(w, 200, map[string]string{"status": "ready", "mode": "standby"})
 			return
 		}
-		respond(w, 200, map[string]string{"status": "ready"})
+		if g.cfg.allSingleUse && !g.replay.Available() {
+			respond(w, 503, map[string]string{"status": "unavailable", "mode": "active"})
+			return
+		}
+		respond(w, 200, map[string]string{"status": "ready", "mode": "active"})
 	default:
 		http.NotFound(w, r)
 	}

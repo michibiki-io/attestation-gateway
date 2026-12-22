@@ -51,7 +51,7 @@ Set `ATTESTATION_TOKEN_TTL` (default 30 minutes) and `ATTESTATION_SINGLE_USE_TTL
 - Exchange: `POST {subpath}/api/v1/exchange` with the configured browser Origin and JSON `{"appId":"corporate","audience":"api-a","proof":"TURNSTILE_RESPONSE"}`. The response contains `token`, `expireTimeMillis`, and `singleUse`. The server determines the mode.
 - ForwardAuth: `GET {subpath}/api/v1/verify/{audience}` using `X-Attestation-Token` by default. An allowed request returns 204 with the verified app ID. Configure a fixed audience per Traefik route. See [the local Traefik example](dev/traefik/dynamic.yml).
 - [Introspection](docs/introspection.md): use `POST {subpath}/api/v1/introspect` over a dedicated internal HTTPS listener. Set one expected audience per backend Client. An inactive token returns `{"active":false}`, and a Redis failure yields HTTP 503.
-- Probes: `/healthz` and `/readyz`. An all-single-use deployment becomes unready when Redis is unavailable. Reusable traffic does not require Redis.
+- Probes: `/healthz` and `/readyz`. Readiness reports `mode: standby` or `mode: active`. An all-single-use deployment becomes unready when Redis is unavailable. Reusable traffic does not require Redis. See the [Helm standby example](deploy/chart/README.md#start-with-no-registrations) to deploy before registering applications.
 
 A request that exceeds the Gateway processing deadline returns HTTP 504 with `REQUEST_TIMEOUT` (the introspection error body uses `server_error`).
 
@@ -109,7 +109,7 @@ YAML の `audiences.<id>.singleUse` は全体の既定値より優先します�
 - 交換は `POST {subpath}/api/v1/exchange` に、登録済みのブラウザ Origin と JSON `{"appId":"corporate","audience":"api-a","proof":"TURNSTILE_RESPONSE"}` を送ります。応答は `token`、`expireTimeMillis`、`singleUse` です。利用モードはサーバー側で決定します。
 - ForwardAuth は `GET {subpath}/api/v1/verify/{audience}` に、既定で `X-Attestation-Token` ヘッダーを送ります。許可時は検証済みのアプリ ID と HTTP 204 が返ります。Traefik のルートごとに audience を固定します。[ローカルの Traefik 設定例](dev/traefik/dynamic.yml)を参照してください。
 - [Introspection](docs/introspection.md) は専用の内部 HTTPS リスナーで `POST {subpath}/api/v1/introspect` を受け付けます。Backend の Client ごとに期待 audience を1つ設定します。無効なトークンには `{"active":false}`、Redis 障害時には HTTP 503 が返ります。
-- プローブは `/healthz` と `/readyz` です。全 audience が単回利用の構成では、Redis 不通時に readiness が失敗します。通常モードの処理は Redis に依存しません。
+- プローブは `/healthz` と `/readyz` です。readiness は `mode: standby` または `mode: active` を返します。全 audience が単回利用の構成では、Redis 不通時に readiness が失敗します。通常モードの処理は Redis に依存しません。利用登録前の配備には [Helm の待機モード設定例](deploy/chart/README.md#start-with-no-registrations)を参照してください。
 
 Gateway 全体の処理期限を超えると HTTP 504 を返します。交換と ForwardAuth のエラーコードは `REQUEST_TIMEOUT`、Introspection のエラー本文では `server_error` です。
 

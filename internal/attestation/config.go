@@ -35,8 +35,9 @@ var firebaseDuration = regexp.MustCompile(`^[0-9]+[smhd]$`)
 var hostnamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 
 type Config struct {
-	Version int `yaml:"version"`
-	Server  struct {
+	Version                 int  `yaml:"version"`
+	AllowEmptyRegistrations bool `yaml:"allowEmptyRegistrations"`
+	Server                  struct {
 		Subpath      string `yaml:"subpath"`
 		VerifyHeader string `yaml:"verifyHeader"`
 	} `yaml:"server"`
@@ -81,6 +82,7 @@ type Config struct {
 	apps             map[string]Application
 	origins          map[string]bool
 	audiences        map[string]bool
+	standby          bool
 	usesRedis        bool
 	allSingleUse     bool
 }
@@ -486,7 +488,9 @@ func (c *Config) validateServer() error {
 func validLimit(n int) bool { return n >= 1 && n <= 1000000 }
 
 func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
-	if len(c.Providers) == 0 || len(c.Applications) == 0 {
+	c.standby = c.AllowEmptyRegistrations && len(c.Applications) == 0 && len(c.Audiences) == 0 &&
+		(c.Introspection == nil || len(c.Introspection.Clients) == 0)
+	if !c.standby && (len(c.Providers) == 0 || len(c.Applications) == 0) {
 		return errors.New("providers and applications are required")
 	}
 	for id, p := range c.Providers {
@@ -502,6 +506,12 @@ func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
 		if (p.SecretEnv == "") == (p.SecretFile == "") {
 			return errors.New("provider must specify exactly one secret reference")
 		}
+		if c.standby {
+			if p.SecretFile != "" && !filepath.IsAbs(p.SecretFile) {
+				return errors.New("provider secret file path must be absolute")
+			}
+			continue
+		}
 		if p.SecretEnv != "" {
 			p.secret, _ = lookup(p.SecretEnv)
 		} else {
@@ -515,6 +525,9 @@ func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
 			return errors.New("provider secret is required")
 		}
 		c.Providers[id] = p
+	}
+	if c.standby {
+		return nil
 	}
 	c.apps = make(map[string]Application)
 	c.origins = make(map[string]bool)
@@ -707,8 +720,11 @@ func (c *Config) validateIntrospection() error {
 		c.Introspection = nil
 		return nil
 	}
-	if i.TLS == nil || len(i.Clients) == 0 {
-		return errors.New("introspection TLS and clients are required")
+	if i.TLS == nil {
+		return errors.New("introspection TLS is required")
+	}
+	if !c.standby && len(i.Clients) == 0 {
+		return errors.New("introspection clients are required")
 	}
 	port, ok := validAddr(i.TLS.Addr)
 	mainPort, _ := validAddr(c.HTTPAddr)
@@ -738,6 +754,9 @@ func (c *Config) validateIntrospection() error {
 	}
 	if !validLimit(*i.RateLimitIP) || !validLimit(*i.RateLimitClient) {
 		return errors.New("introspection rate limit is invalid")
+	}
+	if c.standby {
+		return nil
 	}
 	ids, files, secrets := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	enabled := false

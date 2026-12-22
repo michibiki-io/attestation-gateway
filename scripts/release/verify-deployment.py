@@ -52,8 +52,17 @@ def gateway_policy(env, objects):
             "origins": env.get("ATTESTATION_ORIGINS", "").split(","),
             "audiences": env.get("ATTESTATION_AUDIENCES", "").split(","),
         }]}
+    require(isinstance(config, dict), "invalid Gateway policy configuration")
+    applications = config.get("applications", [])
+    require(isinstance(applications, list), "invalid Gateway application list")
+    if not applications and config.get("allowEmptyRegistrations") is True:
+        introspection = config.get("introspection", {})
+        require(config.get("audiences", {}) == {} and isinstance(introspection, dict)
+                and introspection.get("clients", []) == [], "partial Gateway registration")
+        return {}
+
     policy = {}
-    for app in config["applications"]:
+    for app in applications:
         for audience in app["audiences"]:
             require(bool(audience), "empty audience in deployment policy")
             policy.setdefault(audience, set()).update(canonical_origin(o.strip()) for o in app["origins"])
