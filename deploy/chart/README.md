@@ -51,6 +51,8 @@ Standby validates any supplied Turnstile provider definitions without reading th
 
 Save the following as `standby.yaml` for a release in namespace `gateway-system`. Before installing, provision the signing Secret, the shared PostgreSQL connection Secret with key `AUDIT_DSN`, and a cert-manager Certificate with `secretName: gateway-introspection-tls`. Give the certificate a DNS SAN for the name used by the Backend, such as `attestation-gateway.gateway-system.svc.cluster.local` when the cluster uses `cluster.local`. Configure the Backend to trust the issuing CA. The selectors allow only the labeled Backend and ingress-controller Pods in the named namespaces. Set the names and labels to match your cluster.
 
+The listener loads its certificate at startup. After cert-manager renews the Secret, roll the Deployment before the previous certificate expires.
+
 ```yaml
 fullnameOverride: attestation-gateway
 replicaCount: 2

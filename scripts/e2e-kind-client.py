@@ -3,12 +3,15 @@
 import base64
 import json
 import ssl
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-http = "http://attestation-gateway/attestation/api/v1"
+public = "http://attestation-gateway"
+http = public + "/attestation/api/v1"
 https = "https://attestation-gateway:8443/attestation/api/v1"
 tls = ssl.create_default_context(cafile="/tmp/tls.crt")
 
@@ -46,6 +49,37 @@ def forward(token, audience):
     except urllib.error.HTTPError as error:
         return error.code
 
+
+def check_standby():
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(public + "/readyz", timeout=2) as response:
+                ready = json.load(response)
+            if ready == {"mode": "standby", "status": "ready"}:
+                if introspect("unused", "backend-a") == (401, {"error": "invalid_client"}):
+                    break
+        except OSError:
+            pass
+        time.sleep(1)
+    else:
+        raise RuntimeError("Gateway did not converge to standby on both listeners")
+
+    with urllib.request.urlopen(public + "/healthz", timeout=2) as response:
+        assert response.status == 200
+    try:
+        exchange("api-a", "standby-must-not-issue")
+    except urllib.error.HTTPError as error:
+        assert error.code == 403 and json.load(error) == {"error": {"code": "ORIGIN_DENIED"}}
+    else:
+        raise AssertionError("standby issued a token")
+    assert forward("unused", "api-a") == 404
+    print("Kind standby probes, TLS introspection authentication and token rejection passed.")
+
+
+if sys.argv[1:] == ["standby"]:
+    check_standby()
+    sys.exit(0)
 
 token = exchange("api-a", "stage-direct")
 assert introspect(token, "backend-a", bad_secret=True) == (401, {"error": "invalid_client"})
