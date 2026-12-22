@@ -206,22 +206,7 @@ helm upgrade gateway deploy/chart -n attestation-e2e --reset-values -f "$work/va
 kube rollout status deployment/attestation-gateway --timeout=120s
 verify_runtime_image
 
-kube exec -i backend -- python - <<'PY'
-import json, urllib.request, urllib.error
-base = "http://attestation-gateway/attestation/api/v1"
-req = urllib.request.Request(base + "/exchange",
-    data=json.dumps({"appId":"dev", "audience":"api-a", "proof":"stage-disabled"}).encode(),
-    headers={"Origin":"http://localhost:8080", "Content-Type":"application/json"})
-token = json.load(urllib.request.urlopen(req))["token"]
-req = urllib.request.Request(base + "/verify/api-a", headers={"X-Attestation-Token": token})
-assert urllib.request.urlopen(req).status == 204
-try:
-    urllib.request.urlopen(base + "/introspect")
-except urllib.error.HTTPError as error:
-    assert error.code == 404
-else:
-    raise AssertionError("introspection was present on the HTTP listener")
-PY
+kube exec -i backend -- python - http-only < scripts/e2e-kind-client.py
 test -z "$(kube get service attestation-gateway -o jsonpath='{.spec.ports[?(@.name=="introspection")].port}')"
 old_pods=$(kube get pod -l app.kubernetes.io/instance=gateway -o name)
 helm upgrade gateway deploy/chart -n attestation-e2e --reset-values -f "$work/values.yaml" -f "$work/registered.yaml" -f "$work/direct.yaml" -f "$work/clients.yaml" --wait --timeout 180s
@@ -232,33 +217,6 @@ while read -r pod; do
   fi
 done <<<"$old_pods"
 verify_runtime_image
-# Wait for service and policy convergence after the rollout without sending a token.
-kube exec -i backend -- python - <<'PYTHON'
-import ssl
-import time
-import urllib.error
-import urllib.request
-
-tls = ssl.create_default_context(cafile="/tmp/tls.crt")
-deadline = time.monotonic() + 60
-successes = 0
-while time.monotonic() < deadline:
-    try:
-        with urllib.request.urlopen("http://attestation-gateway/readyz", timeout=2) as response:
-            assert response.status == 200
-        try:
-            urllib.request.urlopen("https://attestation-gateway:8443/attestation/api/v1/introspect", context=tls, timeout=2)
-        except urllib.error.HTTPError as response:
-            assert response.code == 405
-        successes += 1
-        if successes == 5:
-            break
-    except (OSError, AssertionError):
-        successes = 0
-    time.sleep(1)
-else:
-    raise RuntimeError("Gateway services did not converge after the Helm upgrade")
-PYTHON
 if ! kube exec -i backend -- python - < scripts/e2e-kind-client.py; then
   kube get pod,service,endpointslice
   kube logs deployment/attestation-gateway --tail=24
