@@ -224,6 +224,15 @@ func TestActualRedisMixedPaths(t *testing.T) {
 		s.pingOK.Store(true)
 	}
 	g1, g2 := testGateway(t, c, &testProvider{}, a, nil), testGateway(t, c, &testProvider{}, b, nil)
+	single := parseIssued(t, exchangeRequest(g1, "cross-replica-introspection", "api-a"))
+	w := introspectRequest(g1, single, "backend-a", strings.Repeat("a", 43))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"active":true`) {
+		t.Fatalf("first replica: HTTP %d %s", w.Code, w.Body)
+	}
+	w = introspectRequest(g2, single, "backend-a", strings.Repeat("a", 43))
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"active":false}` {
+		t.Fatalf("second replica: HTTP %d %s", w.Code, w.Body)
+	}
 	token := parseIssued(t, exchangeRequest(g1, "parallel", "api-a"))
 	if r := introspectRequest(g2, token, "backend-a", strings.Repeat("b", 43)); r.Code != 401 {
 		t.Fatal("credential refusal expected")

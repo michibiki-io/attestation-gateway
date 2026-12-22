@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import yaml
+
 
 MODULE_PATH = Path(__file__).with_name("verify-deployment.py")
 SPEC = importlib.util.spec_from_file_location("verify_deployment", MODULE_PATH)
@@ -54,6 +56,37 @@ class DeploymentTest(unittest.TestCase):
         self.pod["env"][0]["value"] = "test"
         with self.assertRaises(SystemExit):
             self.validate()
+
+    def test_standby_requires_explicit_opt_in_and_empty_registrations(self):
+        self.registry.pop("directAudiences")
+        self.manifest = self.manifest[:1]
+        cases = [
+            ({"allowEmptyRegistrations": True}, "omitted", True),
+            ({
+                "allowEmptyRegistrations": True, "applications": [], "audiences": {},
+                "introspection": {"enabled": True, "clients": []},
+            }, "explicit", True),
+            ({"applications": []}, "no opt-in", False),
+            ({"allowEmptyRegistrations": "true"}, "string opt-in", False),
+            ({"allowEmptyRegistrations": True, "applications": None}, "null applications", False),
+            ({"allowEmptyRegistrations": True, "audiences": {"api-a": {}}}, "orphan audience", False),
+            ({"allowEmptyRegistrations": True, "introspection": {"clients": [{}]}}, "orphan client", False),
+        ]
+        for policy, name, accepted in cases:
+            with self.subTest(name=name):
+                self.pod["env"] = [
+                    {"name": "ATTESTATION_ENV", "value": "production"},
+                    {"name": "ATTESTATION_CONFIG_FILE", "value": "/etc/attestation/config.yaml"},
+                ]
+                self.manifest[1:] = [{
+                    "kind": "ConfigMap",
+                    "data": {"config.yaml": yaml.safe_dump({"version": 1, **policy})},
+                }]
+                if accepted:
+                    self.validate()
+                else:
+                    with self.assertRaises(SystemExit):
+                        self.validate()
 
     def test_unsafe_configuration(self):
         for issue in ("envFrom", "tag", "cors"):

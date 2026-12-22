@@ -104,6 +104,7 @@ config:
   ATTESTATION_AUDIENCES: api-a
 
 # Map of options for a mounted YAML configuration. Use {} for environment-only configuration.
+# Set gatewayConfig.allowEmptyRegistrations to true to allow startup with no registrations.
 gatewayConfig: {}
 # Keys listed here are individually read from the existing Secret.
 existingSecret: ""

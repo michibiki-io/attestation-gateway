@@ -86,6 +86,9 @@ func (f *firebaseIssuer) Exchange(ctx context.Context, single bool) (*firebaseap
 }
 
 func (c *Config) adapters() (map[string]turnstile.Verifier, map[string]firebaseappcheck.Exchanger, error) {
+	if c.standby {
+		return nil, nil, nil
+	}
 	client := &http.Client{Timeout: c.ProviderTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	providers := make(map[string]turnstile.Verifier, len(c.Providers))
 	for id, p := range c.Providers {
