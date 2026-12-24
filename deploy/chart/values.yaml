@@ -124,3 +124,6 @@ networkPolicy:
 extraEnv: []
 extraVolumes: []
 extraVolumeMounts: []
+
+# For v2 Cookie Mode see ../examples/cookie-values.yaml. Set gatewayConfig,
+# config.TRUSTED_PROXY_CIDRS and networkPolicy.httpFrom together.

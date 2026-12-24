@@ -25,7 +25,7 @@ import (
 	"github.com/michibiki-io/attestation-gateway/internal/turnstile"
 )
 
-func testEnv(t *testing.T) map[string]string {
+func testEnv(t testing.TB) map[string]string {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -43,7 +43,7 @@ func testEnv(t *testing.T) map[string]string {
 	}
 }
 
-func fromEnv(t *testing.T, env map[string]string) *Config {
+func fromEnv(t testing.TB, env map[string]string) *Config {
 	t.Helper()
 	cfg, err := loadConfig(func(key string) (string, bool) { value, ok := env[key]; return value, ok })
 	if err != nil {
@@ -107,7 +107,7 @@ func (p *firebaseDouble) Exchange(_ context.Context, single bool) (*firebaseappc
 	return &firebaseappcheck.ExchangeResult{Token: "firebase-output", ExpireTimeMillis: 1234}, nil
 }
 
-func testGateway(t *testing.T, c *Config, p *testProvider, store ReplayStore, fb map[string]firebaseappcheck.Exchanger) *Gateway {
+func testGateway(t testing.TB, c *Config, p *testProvider, store ReplayStore, fb map[string]firebaseappcheck.Exchanger) *Gateway {
 	t.Helper()
 	g, err := New(c, map[string]turnstile.Verifier{"default": p}, fb, store, nil, io.Discard)
 	if err != nil {

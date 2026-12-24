@@ -5,8 +5,172 @@
     "replicaCount": { "type": "integer", "minimum": 1 },
     "config": { "type": "object", "additionalProperties": { "type": ["string", "boolean", "integer"] } },
     "gatewayConfig": {
+      "if": {"required":["challengeProfiles"],"properties":{"challengeProfiles":{"minProperties":1}}},
+      "then": {"required":["version","cookieConfigGeneration"],"properties":{"version":{"const":2}}},
       "type": "object",
       "properties": {
+        "version": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "cookieConfigGeneration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "applications": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "siteKey": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,256}$"
+              }
+            }
+          }
+        },
+        "audiences": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "singleUse": {
+                "type": "boolean"
+              },
+              "maxUses": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  {
+                    "const": "unlimited"
+                  }
+                ]
+              },
+              "transports": {
+                "type": "array",
+                "uniqueItems": true,
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "bearer",
+                    "cookie"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "transports"
+                  ],
+                  "properties": {
+                    "transports": {
+                      "contains": {
+                        "const": "bearer"
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "maxUses": {
+                      "enum": [
+                        1,
+                        "unlimited"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "singleUse"
+                  ]
+                },
+                "then": {
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "singleUse": {
+                          "const": true
+                        },
+                        "maxUses": {
+                          "const": 1
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "singleUse": {
+                          "const": false
+                        },
+                        "maxUses": {
+                          "const": "unlimited"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "challengeProfiles": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "appId",
+              "origin",
+              "returnPath",
+              "audiences"
+            ],
+            "properties": {
+              "appId": {
+                "type": "string"
+              },
+              "origin": {
+                "type": "string",
+                "pattern": "^https://[^/?#@ ]+$"
+              },
+              "returnPath": {
+                "type": "string",
+                "pattern": "^/([A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*([A-Za-z0-9_~-][A-Za-z0-9._~-]*)?$"
+              },
+              "tokenTTL": {
+                "type": "string",
+                "pattern": "^((6[0-9]|[7-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)s|([1-9]|[1-5][0-9]|60)m|1h)$"
+              },
+              "audiences": {
+                "type": "array",
+                "uniqueItems": true,
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "requiredAvailableAudiences": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
         "allowEmptyRegistrations": { "type": "boolean" }
       }
     },

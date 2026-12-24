@@ -1,0 +1,87 @@
+http:
+  routers:
+    challenge:
+      rule: Host(`localhost`) && Path(`/attestation/challenge/contact`) && Method(`GET`)
+      service: gateway
+      tls: {}
+    bootstrap:
+      rule: Host(`localhost`) && Path(`/attestation/challenge/contact/bootstrap.js`) && Method(`GET`)
+      service: gateway
+      tls: {}
+    complete:
+      rule: Host(`localhost`) && Path(`/attestation/challenge/contact/complete`) && Method(`POST`)
+      service: gateway
+      tls: {}
+    exchange:
+      rule: Host(`localhost`) && Path(`/attestation/api/v1/exchange`) && Method(`POST`)
+      service: gateway
+      tls: {}
+    document:
+      rule: Host(`localhost`) && Path(`/contact/`) && Method(`GET`)
+      service: fixture
+      middlewares: [clean, document, remove]
+      tls: {}
+    validate:
+      rule: Host(`localhost`) && Path(`/api/v1/validate`) && Method(`POST`)
+      service: fixture
+      middlewares: [clean, validate, remove]
+      tls: {}
+    sendmail:
+      rule: Host(`localhost`) && Path(`/api/v1/sendmail`) && Method(`POST`)
+      service: fixture
+      middlewares: [clean, sendmail, remove]
+      tls: {}
+    legacy:
+      rule: Host(`localhost`) && Path(`/api/v1/legacy`) && Method(`POST`)
+      service: fixture
+      middlewares: [clean, legacy, remove]
+      tls: {}
+    public:
+      rule: (Host(`localhost`) || Host(`127.0.0.1`)) && Path(`/`) && Method(`GET`)
+      service: fixture
+      middlewares: [remove]
+      tls: {}
+  services:
+    gateway:
+      loadBalancer:
+        servers: [{url: "http://attestation-gateway:8080"}]
+    fixture:
+      loadBalancer:
+        servers: [{url: "http://backend:8080"}]
+  middlewares:
+    clean:
+      headers:
+        customRequestHeaders:
+          X-Attestation-Verified: ""
+          X-Attestation-App-ID: ""
+        customResponseHeaders:
+          Cache-Control: no-store
+    remove:
+      headers:
+        customRequestHeaders:
+          X-Attestation-Token: ""
+          Cookie: ""
+    document:
+      forwardAuth:
+        address: http://attestation-gateway:8080/attestation/api/v1/authorize/contact
+        trustForwardHeader: false
+        preserveLocationHeader: true
+        authRequestHeaders: [Cookie, Origin, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest]
+    validate:
+      forwardAuth:
+        address: http://attestation-gateway:8080/attestation/api/v1/verify/validate
+        trustForwardHeader: false
+        authRequestHeaders: [Cookie, Origin, Sec-Fetch-Site, X-Attestation-Token]
+        authResponseHeaders: [X-Attestation-Verified, X-Attestation-App-ID]
+    sendmail:
+      forwardAuth:
+        address: http://attestation-gateway:8080/attestation/api/v1/verify/sendmail
+        trustForwardHeader: false
+        authRequestHeaders: [Cookie, Origin, Sec-Fetch-Site, X-Attestation-Token]
+        authResponseHeaders: [X-Attestation-Verified, X-Attestation-App-ID]
+    legacy:
+      forwardAuth:
+        address: http://attestation-gateway:8080/attestation/api/v1/verify/legacy
+        trustForwardHeader: false
+        authRequestHeaders: [Cookie, Origin, Sec-Fetch-Site, X-Attestation-Token]
+        authResponseHeaders: [X-Attestation-Verified, X-Attestation-App-ID]

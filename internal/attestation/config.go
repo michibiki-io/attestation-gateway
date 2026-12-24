@@ -35,6 +35,9 @@ var firebaseDuration = regexp.MustCompile(`^[0-9]+[smhd]$`)
 var hostnamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 
 type Config struct {
+	Generation generation         `yaml:"cookieConfigGeneration"`
+	Profiles   map[string]Profile `yaml:"challengeProfiles"`
+
 	Version                 int  `yaml:"version"`
 	AllowEmptyRegistrations bool `yaml:"allowEmptyRegistrations"`
 	Server                  struct {
@@ -81,7 +84,8 @@ type Config struct {
 	verificationKeys map[string]ed25519.PublicKey
 	apps             map[string]Application
 	origins          map[string]bool
-	audiences        map[string]bool
+	mappings         map[string]string // canonical origin + "/" + audience to profile ID
+	audiences        map[string]bool   // registered audience to finite-use flag
 	standby          bool
 	usesRedis        bool
 	allSingleUse     bool
@@ -114,6 +118,7 @@ type ProviderConfig struct {
 }
 
 type Application struct {
+	SiteKey   string          `yaml:"siteKey"`
 	ID        string          `yaml:"id"`
 	Origins   []string        `yaml:"origins"`
 	Provider  string          `yaml:"provider"`
@@ -152,7 +157,10 @@ func (d *optionalFirebaseTTL) UnmarshalYAML(n *yaml.Node) error {
 }
 
 type AudienceConfig struct {
-	SingleUse *bool `yaml:"singleUse"`
+	SingleUse  *bool     `yaml:"singleUse"`
+	Transports []string  `yaml:"transports"`
+	MaxUses    *useLimit `yaml:"maxUses"`
+	uses       int
 }
 
 type IntrospectionConfig struct {
@@ -208,8 +216,8 @@ func loadConfig(lookup func(string) (string, bool)) (*Config, error) {
 		if err := decodeConfig(inline, c); err != nil {
 			return nil, err
 		}
-		if c.Version != 1 {
-			return nil, errors.New("version must be 1")
+		if c.Version != 1 && c.Version != 2 {
+			return nil, errors.New("version must be 1 or 2")
 		}
 		for _, name := range []string{"ATTESTATION_APP_ID", "ATTESTATION_ORIGINS", "ATTESTATION_AUDIENCES", "ATTESTATION_PROVIDER", "ATTESTATION_ACTION", "TURNSTILE_VERIFY_URL"} {
 			if _, exists := lookup(name); exists {
@@ -488,7 +496,7 @@ func (c *Config) validateServer() error {
 func validLimit(n int) bool { return n >= 1 && n <= 1000000 }
 
 func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
-	c.standby = c.AllowEmptyRegistrations && len(c.Applications) == 0 && len(c.Audiences) == 0 &&
+	c.standby = len(c.Profiles) == 0 && c.AllowEmptyRegistrations && len(c.Applications) == 0 && len(c.Audiences) == 0 &&
 		(c.Introspection == nil || len(c.Introspection.Clients) == 0)
 	if !c.standby && (len(c.Providers) == 0 || len(c.Applications) == 0) {
 		return errors.New("providers and applications are required")
@@ -527,7 +535,7 @@ func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
 		c.Providers[id] = p
 	}
 	if c.standby {
-		return nil
+		return c.resolveProfiles()
 	}
 	c.apps = make(map[string]Application)
 	c.origins = make(map[string]bool)
@@ -543,11 +551,13 @@ func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
 		if !actionPattern.MatchString(*a.Action) {
 			return errors.New("application action is invalid")
 		}
+		seenOrigins := map[string]bool{}
 		for i, raw := range a.Origins {
 			o, _, ok := c.origin(raw)
-			if !ok || c.origins[o] {
+			if !ok || seenOrigins[o] || c.Version != 2 && c.origins[o] {
 				return errors.New("invalid or duplicate origin")
 			}
+			seenOrigins[o] = true
 			a.Origins[i] = o
 			c.origins[o] = true
 		}
@@ -580,6 +590,9 @@ func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
 		if a.SingleUse != nil {
 			c.audiences[id] = *a.SingleUse
 		}
+	}
+	if err := c.resolveProfiles(); err != nil {
+		return err
 	}
 	c.allSingleUse = true
 	for _, single := range c.audiences {
@@ -764,7 +777,7 @@ func (c *Config) validateIntrospection() error {
 		client := &i.Clients[n]
 		_, audOK := c.audiences[client.Audience]
 		path := filepath.Clean(client.SecretFile)
-		if !identifier.MatchString(client.ID) || ids[client.ID] || !audOK || client.Enabled == nil || files[path] {
+		if !identifier.MatchString(client.ID) || ids[client.ID] || !audOK || !c.bearer(client.Audience) || client.Enabled == nil || files[path] {
 			return errors.New("invalid or duplicate introspection client")
 		}
 		b, err := readFile(client.SecretFile)

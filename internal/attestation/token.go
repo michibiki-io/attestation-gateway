@@ -79,21 +79,25 @@ func (c *Config) issue(now time.Time, a Application, audience, origin, hostname 
 		claims.ID = hex.EncodeToString(id[:])
 	}
 	claims.Expires = now.Add(ttl).Unix()
+	signed, err := c.sign("attestation+jwt", claims)
+	return signed, claims, err
+}
+
+func (c *Config) sign(kind string, claims any) (string, error) {
 	body, err := json.Marshal(claims)
 	if err != nil {
-		return "", Claims{}, err
+		return "", err
 	}
 	var m jwt.MapClaims
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	if err = decoder.Decode(&m); err != nil {
-		return "", Claims{}, err
+		return "", err
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, m)
-	token.Header["typ"] = "attestation+jwt"
+	token.Header["typ"] = kind
 	token.Header["kid"] = c.Token.ActiveKid
-	signed, err := token.SignedString(c.signingKey)
-	return signed, claims, err
+	return token.SignedString(c.signingKey)
 }
 
 type verification struct {
@@ -117,7 +121,7 @@ func (g *Gateway) verifyAndConsume(ctx context.Context, raw, audience string) ve
 	if now >= claims.Expires {
 		return verification{code: "TOKEN_EXPIRED"}
 	}
-	if claims.Audience != audience {
+	if !g.cfg.bearer(audience) || claims.Audience != audience {
 		return verification{code: "AUDIENCE_MISMATCH"}
 	}
 	if g.cfg.audiences[audience] != claims.SingleUse {
@@ -131,41 +135,19 @@ func (g *Gateway) verifyAndConsume(ctx context.Context, raw, audience string) ve
 		return verification{code: "POLICY_DENIED"}
 	}
 	result := verification{claims: claims, acceptedPolicy: true}
-	if claims.SingleUse {
-		result.code = g.consume(ctx, claims.ID)
-	}
+	result.code = g.right(ctx, claims.ID, audience, "", true)
 	return result
 }
 
 func (c *Config) parse(raw string) (Claims, bool) {
-	parts := strings.Split(raw, ".")
 	var out Claims
-	if len(parts) != 3 || len(raw) > 16384 {
+	payload, ok := c.payload(raw, "attestation+jwt")
+	if !ok {
 		return out, false
 	}
-	var header map[string]json.RawMessage
-	h, err := base64.RawURLEncoding.Strict().DecodeString(parts[0])
-	if err != nil || strictObject(h, &header) != nil {
-		return out, false
-	}
-	var typ, kid string
-	if json.Unmarshal(header["typ"], &typ) != nil || typ != "attestation+jwt" ||
-		json.Unmarshal(header["kid"], &kid) != nil || !identifier.MatchString(kid) {
-		return out, false
-	}
-	key, exists := c.verificationKeys[kid]
-	if !exists {
-		return out, false
-	}
-	claims := jwt.MapClaims{}
-	parser := jwt.NewParser(jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithoutClaimsValidation(), jwt.WithJSONNumber(), jwt.WithStrictDecoding())
-	token, err := parser.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) { return key, nil })
-	if err != nil || !token.Valid {
-		return out, false
-	}
-	payload, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
+
 	var fields map[string]json.RawMessage
-	if err != nil || strictObject(payload, &fields) != nil {
+	if strictObject(payload, &fields) != nil {
 		return out, false
 	}
 	for _, name := range []string{"iss", "sub", "aud", "origin", "hostname", "provider", "action", "iat", "exp", "single_use"} {
@@ -180,7 +162,7 @@ func (c *Config) parse(raw string) (Claims, bool) {
 			return out, false
 		}
 	}
-	if err = json.Unmarshal(payload, &out); err != nil {
+	if err := json.Unmarshal(payload, &out); err != nil {
 		return Claims{}, false
 	}
 	if out.Issuer != c.Token.Issuer || out.AppID == "" || out.Audience == "" || out.Origin == "" || out.Hostname == "" ||
@@ -188,4 +170,36 @@ func (c *Config) parse(raw string) (Claims, bool) {
 		return Claims{}, false
 	}
 	return out, true
+}
+
+func (c *Config) payload(raw, kind string) ([]byte, bool) {
+	if len(raw) > 16384 {
+		return nil, false
+	}
+	parts := strings.SplitN(raw, ".", 4)
+	if len(parts) != 3 {
+		return nil, false
+	}
+	var header map[string]json.RawMessage
+	h, err := base64.RawURLEncoding.Strict().DecodeString(parts[0])
+	if err != nil || strictObject(h, &header) != nil {
+		return nil, false
+	}
+	var typ, kid string
+	if json.Unmarshal(header["typ"], &typ) != nil || typ != kind ||
+		json.Unmarshal(header["kid"], &kid) != nil || !identifier.MatchString(kid) {
+		return nil, false
+	}
+	key, exists := c.verificationKeys[kid]
+	if !exists {
+		return nil, false
+	}
+	claims := jwt.MapClaims{}
+	parser := jwt.NewParser(jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithoutClaimsValidation(), jwt.WithJSONNumber(), jwt.WithStrictDecoding())
+	token, err := parser.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) { return key, nil })
+	if err != nil || !token.Valid {
+		return nil, false
+	}
+	payload, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
+	return payload, err == nil
 }
