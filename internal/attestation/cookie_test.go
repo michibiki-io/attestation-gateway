@@ -86,6 +86,7 @@ func TestProfiles(t *testing.T) {
 		{"Generation: 7", "Generation: 0"},
 		{"Generation: 7", "Generation: 2.5"},
 		{"siteKey: widget", "siteKey: ''"},
+		{"\naudiences:\n", "\n  - {id: duplicate, origins: [https://www.example.test], provider: default, audiences: [legacy]}\naudiences:\n"},
 		{"origin: https", "origin: http"},
 		{"/contact/", "//other"},
 		{"[send]", "[read]"},
@@ -275,6 +276,38 @@ func TestIssuanceRace(t *testing.T) {
 	group.Wait()
 	if wins.Load() != 1 {
 		t.Fatal(wins.Load())
+	}
+}
+
+func TestChallengeRateLimits(t *testing.T) {
+	c := fromEnv(t, cookieEnv(t))
+	c.ExchangeLimit = 2
+	g, _ := replica(t, c)
+	now := time.Now()
+	g.now = func() time.Time { return now }
+	status := func(source int) int {
+		r := browserRequest("challenge/contact", "")
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", source))
+		return serve(g, r).Code
+	}
+	for n := range 25 {
+		want := http.StatusTooManyRequests
+		if n < c.ExchangeLimit {
+			want = http.StatusOK
+		}
+		if got := status(1); got != want {
+			t.Fatalf("one source, request %d: got %d, want %d", n, got, want)
+		}
+	}
+	for source := 2; source <= 10; source++ {
+		for range c.ExchangeLimit {
+			if got := status(source); got != http.StatusOK {
+				t.Fatalf("source %d before profile limit: got %d", source, got)
+			}
+		}
+	}
+	if got := status(11); got != http.StatusTooManyRequests {
+		t.Fatalf("after profile limit: got %d", got)
 	}
 }
 

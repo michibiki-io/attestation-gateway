@@ -70,7 +70,8 @@ func (g *Gateway) challenge(w http.ResponseWriter, r *http.Request, path string)
 		g.emit("token.issue", status, code, p.AppID, "", false)
 		responseError(w, status, code)
 	}
-	if !g.tickets.allow(g.now(), id, g.cfg.ExchangeLimit*10) || !g.tickets.allow(g.now(), id+"/"+source, g.cfg.ExchangeLimit) {
+	now := g.now()
+	if !g.tickets.allow(now, id+"/"+source, g.cfg.ExchangeLimit) || !g.tickets.allow(now, id, g.cfg.ExchangeLimit*10) {
 		fail(429, "RATE_LIMITED")
 		return
 	}

@@ -551,13 +551,11 @@ func (c *Config) validatePolicy(lookup func(string) (string, bool)) error {
 		if !actionPattern.MatchString(*a.Action) {
 			return errors.New("application action is invalid")
 		}
-		seenOrigins := map[string]bool{}
 		for i, raw := range a.Origins {
 			o, _, ok := c.origin(raw)
-			if !ok || seenOrigins[o] || c.Version != 2 && c.origins[o] {
+			if !ok || c.origins[o] {
 				return errors.New("invalid or duplicate origin")
 			}
-			seenOrigins[o] = true
 			a.Origins[i] = o
 			c.origins[o] = true
 		}
