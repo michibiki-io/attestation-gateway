@@ -1,0 +1,79 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: clean
+spec:
+  headers:
+    customRequestHeaders:
+      X-Attestation-Verified: ''
+      X-Attestation-App-ID: ''
+    customResponseHeaders:
+      Cache-Control: no-store
+    accessControlAllowOriginList:
+    - https://www.example.com
+    accessControlAllowMethods:
+    - POST
+    accessControlAllowHeaders:
+    - Content-Type
+    - X-Attestation-Token
+    addVaryHeader: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: remove
+spec:
+  headers:
+    customRequestHeaders:
+      X-Attestation-Token: ''
+      Cookie: ''
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: document
+spec:
+  forwardAuth:
+    address: http://attestation-gateway:80/attestation/api/v1/authorize/contact
+    trustForwardHeader: false
+    preserveLocationHeader: true
+    authRequestHeaders:
+    - Cookie
+    - Origin
+    - Sec-Fetch-Site
+    - Sec-Fetch-Mode
+    - Sec-Fetch-Dest
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: validate
+spec:
+  forwardAuth:
+    address: http://attestation-gateway:80/attestation/api/v1/verify/validate
+    trustForwardHeader: false
+    authRequestHeaders:
+    - Cookie
+    - Origin
+    - Sec-Fetch-Site
+    - X-Attestation-Token
+    authResponseHeaders:
+    - X-Attestation-Verified
+    - X-Attestation-App-ID
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sendmail
+spec:
+  forwardAuth:
+    address: http://attestation-gateway:80/attestation/api/v1/verify/sendmail
+    trustForwardHeader: false
+    authRequestHeaders:
+    - Cookie
+    - Origin
+    - Sec-Fetch-Site
+    - X-Attestation-Token
+    authResponseHeaders:
+    - X-Attestation-Verified
+    - X-Attestation-App-ID

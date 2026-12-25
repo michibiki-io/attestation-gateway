@@ -47,7 +47,7 @@ Enable `config.ADMIN_DASHBOARD_ENABLED` only with a dedicated proxy and a matchi
 
 Set `gatewayConfig.allowEmptyRegistrations: true` to permit standby. The default is `false`. Standby requires zero applications, audience overrides, and introspection clients. You can omit those collections or supply `applications: []`, `audiences: {}`, and `introspection.clients: []` when introspection is enabled. Once a registration is present, the Gateway applies its regular policy and credential validation.
 
-Standby validates any supplied Turnstile provider definitions without reading their secrets or building the adapters. Omit Turnstile Secret references from the Pod until registration so Kubernetes can start it. The Gateway skips Redis validation and connections while there are no single-use audiences. Signing keys, the audit DB, and the TLS key pair for enabled introspection are required at startup in both modes.
+Standby validates any supplied Turnstile provider definitions without reading their secrets or building the adapters. Omit Turnstile Secret references from the Pod until registration so Kubernetes can start it. The Gateway skips Redis validation and connections when there are no finite audiences or challenge profiles. Signing keys, the audit DB, and the TLS key pair for enabled introspection are required at startup in both modes.
 
 Save the following as `standby.yaml` for a release in namespace `gateway-system`. Before installing, provision the signing Secret, the shared PostgreSQL connection Secret with key `AUDIT_DSN`, and a cert-manager Certificate with `secretName: gateway-introspection-tls`. Give the certificate a DNS SAN for the name used by the Backend, such as `attestation-gateway.gateway-system.svc.cluster.local` when the cluster uses `cluster.local`. Configure the Backend to trust the issuing CA. The selectors allow only the labeled Backend and ingress-controller Pods in the named namespaces. Set the names and labels to match your cluster.
 
@@ -162,6 +162,15 @@ The last command returns the Gateway to standby. Remove the corresponding protec
 
 ## 日本語
 
-環境変数だけで設定する構成と、ConfigMap に YAML をマウントする構成に対応します。秘密鍵や資格情報は Secret として分けます。単回利用にした audience は Redis を共有し、通常モードでは Redis は不要です。Introspection を公開 Ingress に追加せず、Backend が到達できる内部 TLS ポートだけを有効にします。
+環境変数だけで設定する構成と、ConfigMap に YAML をマウントする構成に対応します。秘密鍵や資格情報は Secret として分けます。単回利用にした audience は Redis を共有し、Profile 未登録の無制限構成では Redis は不要です。Introspection を公開 Ingress に追加せず、Backend が到達できる内部 TLS ポートだけを有効にします。
 
 `gatewayConfig.allowEmptyRegistrations: true` を指定すると、アプリ、audience、introspection クライアントがすべて空のときに待機できます。`/readyz` は初期化完了後に `mode: standby` を返します。上の values 例では、共有 PostgreSQL に監査ログを保存し、利用登録を追加・削除するたびにローリング更新します。待機中も署名鍵、監査 DB、有効な introspection 用 TLS 証明書が必要です。Turnstile の資格情報と単回利用向け Redis は最初の利用登録と合わせて設定します。
+
+## Cookie profiles / Cookie の設定
+
+Start with [cookie-values.yaml](../examples/cookie-values.yaml). Replace the ingress CIDR and NetworkPolicy peer together. Keep ClusterIP and disable chart Ingress. Use the [exact route bindings and recovery procedure](../../docs/cookie-mode.md). Keep the existing TLS introspection port and selectors separate. Profiles require Redis even for unlimited issuance. All-finite readiness returns 503 during a Redis outage. With any unlimited audience and profiles it returns 200 degraded.
+
+[設定例](../examples/cookie-values.yaml)の CIDR と NetworkPolicy の許可元を実際の Ingress に合わせます。
+ClusterIP を使い、チャートの Ingress を無効にして、公開経路を個別に登録します。
+Profile の登録には Redis が必要です。
+Redis 障害時にすべての Audience が有限なら readiness は 503 を返し、無制限の Audience があれば 200 と `degraded` を返します。

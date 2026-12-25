@@ -152,40 +152,34 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, exists := g.cfg.apps[req["appId"]]
-	if !exists || !slices.Contains(a.Origins, origin) || !slices.Contains(a.Audiences, req["audience"]) {
+	if !exists || !g.cfg.bearer(req["audience"]) || !slices.Contains(a.Origins, origin) || !slices.Contains(a.Audiences, req["audience"]) {
 		fail(403, "POLICY_DENIED")
 		return
 	}
 	app, aud = a.ID, req["audience"]
 	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.RequestTimeout)
 	defer cancel()
-	providerContext, stop := context.WithTimeout(ctx, g.cfg.ProviderTimeout)
-	evidence, err := g.providers[a.Provider].Verify(providerContext, turnstile.VerifyRequest{Token: req["proof"], RemoteIP: remoteIP})
-	timeout := errors.Is(err, context.DeadlineExceeded) || errors.Is(providerContext.Err(), context.DeadlineExceeded)
-	stop()
-	if timeout {
-		g.emit("provider.verify", 504, "PROVIDER_TIMEOUT", app, aud, false)
-		fail(504, "PROVIDER_TIMEOUT")
+	if status, code := g.provider(ctx, a, aud, req["proof"], hostname, remoteIP); code != "" {
+		fail(status, code)
 		return
 	}
-	if err != nil || evidence == nil {
-		g.emit("provider.verify", 502, "PROVIDER_ERROR", app, aud, false)
-		fail(502, "PROVIDER_ERROR")
-		return
-	}
-	if !evidence.Success || !strings.EqualFold(evidence.Hostname, hostname) || evidence.Action != *a.Action {
-		g.emit("provider.verify", 403, "PROOF_INVALID", app, aud, false)
-		fail(403, "PROOF_INVALID")
-		return
-	}
-	g.emit("provider.verify", 200, "", app, aud, false)
 	signed, claims, err := g.cfg.issue(g.now(), a, aud, origin, hostname)
 	if err != nil {
 		fail(503, "ISSUER_UNAVAILABLE")
 		return
 	}
-	if claims.SingleUse {
-		switch code := g.replay.Reserve(ctx, req["proof"], claims.ID, time.Unix(claims.Expires, 0)); code {
+	if claims.SingleUse || len(g.cfg.Profiles) > 0 {
+		var code string
+		if claims.SingleUse {
+			code = g.replay.Reserve(ctx, req["proof"], claims.ID, time.Unix(claims.Expires, 0))
+		} else {
+			code = g.browser.Claim(ctx, req["proof"])
+		}
+		if ctx.Err() != nil {
+			fail(504, "REQUEST_TIMEOUT")
+			return
+		}
+		switch code {
 		case "":
 		case "PROOF_ALREADY_USED":
 			g.Operation("proof.duplicate", "denied", nil)
@@ -227,7 +221,7 @@ func verificationStatus(code string) int {
 	switch code {
 	case "":
 		return 204
-	case "TOKEN_INVALID", "TOKEN_TIME_INVALID", "TOKEN_EXPIRED", "TOKEN_NOT_AVAILABLE":
+	case "TOKEN_MISSING", "TOKEN_INVALID", "TOKEN_TIME_INVALID", "TOKEN_EXPIRED", "TOKEN_NOT_AVAILABLE":
 		return 401
 	case "AUDIENCE_MISMATCH", "MODE_MISMATCH", "POLICY_DENIED":
 		return 403
@@ -275,17 +269,9 @@ func (g *Gateway) forwardAuth(w http.ResponseWriter, r *http.Request, base strin
 		return
 	}
 	tokens := r.Header.Values(g.cfg.Server.VerifyHeader)
-	if len(tokens) == 0 || len(tokens) == 1 && tokens[0] == "" {
-		finish(401, "TOKEN_MISSING")
-		return
-	}
-	if len(tokens) != 1 {
-		finish(401, "TOKEN_INVALID")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.RequestTimeout)
 	defer cancel()
-	result := g.verifyAndConsume(ctx, tokens[0], expected)
+	result := g.apiCredential(ctx, r, expected, tokens)
 	if result.acceptedPolicy {
 		app, aud = result.claims.AppID, result.claims.Audience
 	}
@@ -416,4 +402,26 @@ func (i *IntrospectionConfig) authenticate(r *http.Request) (IntrospectionClient
 	}
 	equal := subtle.ConstantTimeCompare([]byte(secret), []byte(candidate)) == 1
 	return matched, valid && matched.ID != "" && equal
+}
+
+func (g *Gateway) provider(ctx context.Context, a Application, aud, proof, hostname, remoteIP string) (int, string) {
+	app := a.ID
+	providerContext, stop := context.WithTimeout(ctx, g.cfg.ProviderTimeout)
+	evidence, err := g.providers[a.Provider].Verify(providerContext, turnstile.VerifyRequest{Token: proof, RemoteIP: remoteIP})
+	timeout := errors.Is(err, context.DeadlineExceeded) || errors.Is(providerContext.Err(), context.DeadlineExceeded)
+	stop()
+	if timeout {
+		g.emit("provider.verify", 504, "PROVIDER_TIMEOUT", app, aud, false)
+		return 504, "PROVIDER_TIMEOUT"
+	}
+	if err != nil || evidence == nil {
+		g.emit("provider.verify", 502, "PROVIDER_ERROR", app, aud, false)
+		return 502, "PROVIDER_ERROR"
+	}
+	if !evidence.Success || !strings.EqualFold(evidence.Hostname, hostname) || evidence.Action != *a.Action {
+		g.emit("provider.verify", 403, "PROOF_INVALID", app, aud, false)
+		return 403, "PROOF_INVALID"
+	}
+	g.emit("provider.verify", 200, "", app, aud, false)
+	return 200, ""
 }

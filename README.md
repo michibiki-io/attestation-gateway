@@ -38,20 +38,22 @@ With Docker, Compose, OpenSSL, curl and jq installed:
 ./dev/check.sh
 ```
 
-Open [the local development page](http://localhost:8080) to verify the first request succeeds and reuse of a single-use JWT is rejected. This environment uses a mock Siteverify service and real Redis. The product default is a reusable JWT and requires no Redis or Google credentials. See [deployment and testing](dev/README.md) for the reusable and Kubernetes configurations.
+Open [the local development page](http://localhost:8080) to verify the first request succeeds and reuse of a single-use JWT is rejected. This environment uses a mock Siteverify service and real Redis. The environment-only default is a reusable Bearer JWT and requires no Redis or Google credentials. See [deployment and testing](dev/README.md) for the reusable and Kubernetes configurations.
 
 ### Configuration
 
+For new forms, see [Cookie Mode and recovery](docs/cookie-mode.md) and [v2 values](deploy/examples/cookie-values.yaml). When existing API calls already send cookies to the same HTTPS origin, the Gateway can challenge the initial navigation and authorize those calls without site code changes. Expired or exhausted rights return JSON 401. The Gateway never automatically challenges or resends an asynchronous request. Profiles require Redis for issuance, including unlimited Bearer Exchange.
+
 See [.env.example](.env.example) for a single site and [the Helm guide](deploy/chart/README.md) for multiple sites, signing-key mounts, Redis, and optional TLS/Client credentials. Generate an Ed25519 PKCS#8 signing key and share the same key ring with every replica in the environment. Mount secrets read-only or inject them from a Secret store. Use distinct issuers and replay-store namespaces for distinct environments.
 
-Set `ATTESTATION_TOKEN_TTL` (default 30 minutes) and `ATTESTATION_SINGLE_USE_TTL` (default 2 minutes) between 1 minute and 1 hour. In YAML, `audiences.<id>.singleUse` overrides the global default. Rotate signing keys by loading the new public key on every replica before switching signing, then retain the old key for 1 hour and 30 seconds after its last issuance.
+Set `ATTESTATION_TOKEN_TTL` (default 30 minutes) and `ATTESTATION_SINGLE_USE_TTL` (default 2 minutes) between 1 minute and 1 hour. In v1 YAML, `audiences.<id>.singleUse` overrides the global default. Rotate signing keys by loading the new public key on every replica before switching signing, then retain the old key for 1 hour and 30 seconds after its last issuance.
 
 ### API
 
 - Exchange: `POST {subpath}/api/v1/exchange` with the configured browser Origin and JSON `{"appId":"corporate","audience":"api-a","proof":"TURNSTILE_RESPONSE"}`. The response contains `token`, `expireTimeMillis`, and `singleUse`. The server determines the mode.
 - ForwardAuth: `GET {subpath}/api/v1/verify/{audience}` using `X-Attestation-Token` by default. An allowed request returns 204 with the verified app ID. Configure a fixed audience per Traefik route. See [the local Traefik example](dev/traefik/dynamic.yml).
 - [Introspection](docs/introspection.md): use `POST {subpath}/api/v1/introspect` over a dedicated internal HTTPS listener. Set one expected audience per backend Client. An inactive token returns `{"active":false}`, and a Redis failure yields HTTP 503.
-- Probes: `/healthz` and `/readyz`. Readiness reports `mode: standby` or `mode: active`. An all-single-use deployment becomes unready when Redis is unavailable. Reusable traffic does not require Redis. See the [Helm standby example](deploy/chart/README.md#start-with-no-registrations) to deploy before registering applications.
+- Probes: `/healthz` and `/readyz`. Readiness reports `mode: standby` or `mode: active`. An all-single-use deployment becomes unready when Redis is unavailable. Unlimited verification does not require Redis. With profiles and any unlimited audience, a Redis outage reports HTTP 200 degraded. See the [Helm standby example](deploy/chart/README.md#start-with-no-registrations) to deploy before registering applications.
 
 A request that exceeds the Gateway processing deadline returns HTTP 504 with `REQUEST_TIMEOUT` (the introspection error body uses `server_error`).
 
@@ -88,10 +90,15 @@ Docker、Compose、OpenSSL、curl、jq を用意し、リポジトリのルー�
 
 [ローカルの開発ページ](http://localhost:8080) を開き、単回 JWT の初回提示が成功し、同じ JWT の再提示が拒否されることを確認できます。
 この環境は模擬 Siteverify と実 Redis を使います。
-製品既定の通常モードでは JWT を再利用でき、Redis と Google の資格情報は不要です。
+環境変数だけで設定した既定の通常モードでは JWT を再利用でき、Redis と Google の資格情報は不要です。
 通常モードと Kubernetes の検証方法は [開発・検証ガイド](dev/README.md) を参照してください。
 
 ### 設定
+
+新規フォームには [Cookie モード](docs/cookie-mode.md)と [v2 設定例](deploy/examples/cookie-values.yaml)を参照してください。
+既存の API 呼び出しが同一 HTTPS Origin に Cookie を送る構成なら、静的サイトを変更せずに初回の文書表示と API を保護できます。
+期限切れや残数不足の非同期リクエストには 401 を返し、Challenge の自動起動や再送は行いません。
+Profile 登録後は無制限の Bearer 発行にも Redis が必要です。
 
 単一サイトの構成は [.env.example](.env.example)、複数サイト、署名鍵のマウント、Redis、任意の TLS と Client 資格情報は [Helm ガイド](deploy/chart/README.md) を参照してください。
 Ed25519 の PKCS#8 署名鍵を生成し、同じ環境の全レプリカで鍵セットを共有します。
@@ -100,7 +107,7 @@ Ed25519 の PKCS#8 署名鍵を生成し、同じ環境の全レプリカで鍵�
 
 `ATTESTATION_TOKEN_TTL` の既定値は30分、`ATTESTATION_SINGLE_USE_TTL` は2分です。
 どちらも1分〜1時間で設定できます。
-YAML の `audiences.<id>.singleUse` は全体の既定値より優先します。
+v1 YAML の `audiences.<id>.singleUse` は全体の既定値より優先します。
 鍵を更新するときは、新しい公開鍵をすべてのレプリカに配布してから署名鍵を切り替えます。
 旧公開鍵は、その鍵で最後に発行してから1時間30秒保持します。
 
@@ -109,7 +116,7 @@ YAML の `audiences.<id>.singleUse` は全体の既定値より優先します�
 - 交換は `POST {subpath}/api/v1/exchange` に、登録済みのブラウザ Origin と JSON `{"appId":"corporate","audience":"api-a","proof":"TURNSTILE_RESPONSE"}` を送ります。応答は `token`、`expireTimeMillis`、`singleUse` です。利用モードはサーバー側で決定します。
 - ForwardAuth は `GET {subpath}/api/v1/verify/{audience}` に、既定で `X-Attestation-Token` ヘッダーを送ります。許可時は検証済みのアプリ ID と HTTP 204 が返ります。Traefik のルートごとに audience を固定します。[ローカルの Traefik 設定例](dev/traefik/dynamic.yml)を参照してください。
 - [Introspection](docs/introspection.md) は専用の内部 HTTPS リスナーで `POST {subpath}/api/v1/introspect` を受け付けます。Backend の Client ごとに期待 audience を1つ設定します。無効なトークンには `{"active":false}`、Redis 障害時には HTTP 503 が返ります。
-- プローブは `/healthz` と `/readyz` です。readiness は `mode: standby` または `mode: active` を返します。全 audience が単回利用の構成では、Redis 不通時に readiness が失敗します。通常モードの処理は Redis に依存しません。利用登録前の配備には [Helm の待機モード設定例](deploy/chart/README.md#start-with-no-registrations)を参照してください。
+- プローブは `/healthz` と `/readyz` です。readiness は `mode: standby` または `mode: active` を返します。全 audience が単回利用の構成では、Redis 不通時に readiness が失敗します。無制限の認可は Redis に依存しません。Profile と無制限の Audience がある場合、Redis 障害時は HTTP 200 と `degraded` を返します。利用登録前の配備には [Helm の待機モード設定例](deploy/chart/README.md#start-with-no-registrations)を参照してください。
 
 Gateway 全体の処理期限を超えると HTTP 504 を返します。交換と ForwardAuth のエラーコードは `REQUEST_TIMEOUT`、Introspection のエラー本文では `server_error` です。
 

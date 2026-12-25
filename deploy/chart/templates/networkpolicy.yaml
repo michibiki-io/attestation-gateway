@@ -1,3 +1,8 @@
+{{- if .Values.gatewayConfig.challengeProfiles }}
+{{- if or (ne .Values.service.type "ClusterIP") (not .Values.networkPolicy.enabled) (not .Values.networkPolicy.httpFrom) .Values.ingress.enabled (not .Values.config.TRUSTED_PROXY_CIDRS) }}
+{{- fail "Cookie profiles require ClusterIP, HTTP NetworkPolicy sources, TRUSTED_PROXY_CIDRS and separate exact Traefik routes" }}
+{{- end }}
+{{- end }}
 {{- if .Values.introspection.enabled }}
 {{- if or (ne .Values.service.type "ClusterIP") (not .Values.networkPolicy.enabled) (not .Values.introspection.from) (not (dig "introspection" "enabled" false .Values.gatewayConfig)) }}
 {{- fail "introspection requires a ClusterIP Service, Gateway TLS configuration, and a NetworkPolicy with allowed sources" }}

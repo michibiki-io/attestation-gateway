@@ -1,0 +1,124 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: contact-challenge
+  annotations:
+    attestation-gateway.io/role: challenge
+    attestation-gateway.io/profile: contact
+spec:
+  entryPoints:
+  - websecure
+  tls: {}
+  routes:
+  - kind: Rule
+    match: Host(`www.example.com`) && Path(`/attestation/challenge/contact`) && Method(`GET`)
+    services:
+    - name: attestation-gateway
+      port: 80
+    middlewares: []
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: contact-bootstrap
+  annotations:
+    attestation-gateway.io/role: bootstrap
+    attestation-gateway.io/profile: contact
+spec:
+  entryPoints:
+  - websecure
+  tls: {}
+  routes:
+  - kind: Rule
+    match: Host(`www.example.com`) && Path(`/attestation/challenge/contact/bootstrap.js`) && Method(`GET`)
+    services:
+    - name: attestation-gateway
+      port: 80
+    middlewares: []
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: contact-complete
+  annotations:
+    attestation-gateway.io/role: complete
+    attestation-gateway.io/profile: contact
+spec:
+  entryPoints:
+  - websecure
+  tls: {}
+  routes:
+  - kind: Rule
+    match: Host(`www.example.com`) && Path(`/attestation/challenge/contact/complete`) && Method(`POST`)
+    services:
+    - name: attestation-gateway
+      port: 80
+    middlewares: []
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: contact-document
+  annotations:
+    attestation-gateway.io/role: document
+    attestation-gateway.io/profile: contact
+spec:
+  entryPoints:
+  - websecure
+  tls: {}
+  routes:
+  - kind: Rule
+    match: Host(`www.example.com`) && Path(`/contact/`) && Method(`GET`)
+    services:
+    - name: forms
+      port: 80
+    middlewares:
+    - name: clean
+    - name: document
+    - name: remove
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: contact-validate
+  annotations:
+    attestation-gateway.io/role: api
+    attestation-gateway.io/profile: contact
+    attestation-gateway.io/audience: validate
+spec:
+  entryPoints:
+  - websecure
+  tls: {}
+  routes:
+  - kind: Rule
+    match: Host(`www.example.com`) && Path(`/api/v1/validate`) && Method(`POST`)
+    services:
+    - name: forms
+      port: 80
+    middlewares:
+    - name: clean
+    - name: validate
+    - name: remove
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: contact-sendmail
+  annotations:
+    attestation-gateway.io/role: api
+    attestation-gateway.io/profile: contact
+    attestation-gateway.io/audience: sendmail
+spec:
+  entryPoints:
+  - websecure
+  tls: {}
+  routes:
+  - kind: Rule
+    match: Host(`www.example.com`) && Path(`/api/v1/sendmail`) && Method(`POST`)
+    services:
+    - name: forms
+      port: 80
+    middlewares:
+    - name: clean
+    - name: sendmail
+    - name: remove

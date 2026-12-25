@@ -1,0 +1,35 @@
+fullnameOverride: attestation-gateway
+existingSecret: gateway-credentials
+config:
+  TRUSTED_PROXY_CIDRS: 10.42.1.0/24
+networkPolicy:
+  enabled: true
+  httpFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: ingress}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: traefik}
+gatewayConfig:
+  version: 2
+  token: {issuer: "https://attest.example.com", activeKid: key-01}
+  cookieConfigGeneration: 1
+  providers:
+    cloudflare: {type: turnstile, secretEnv: TURNSTILE_SECRET_KEY}
+  applications:
+    - id: corporate
+      origins: ["https://www.example.com"]
+      provider: cloudflare
+      siteKey: replace-with-public-site-key
+      action: submit
+      audiences: [validate, sendmail]
+  audiences:
+    validate: {maxUses: unlimited}
+    sendmail: {maxUses: 1}
+  challengeProfiles:
+    contact:
+      appId: corporate
+      origin: https://www.example.com
+      returnPath: /contact/
+      audiences: [validate, sendmail]
+      requiredAvailableAudiences: [sendmail]
+  redis: {addr: "redis.internal:6379", tlsEnabled: true}

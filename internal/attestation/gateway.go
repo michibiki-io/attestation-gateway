@@ -1,7 +1,6 @@
 package attestation
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +19,10 @@ import (
 )
 
 type Gateway struct {
+	browser browserStore
+	slots   chan struct{}
+	tickets limiter
+
 	cfg                                                          *Config
 	providers                                                    map[string]turnstile.Verifier
 	firebase                                                     map[string]firebaseappcheck.Exchanger
@@ -39,7 +43,11 @@ func New(c *Config, providers map[string]turnstile.Verifier, firebase map[string
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	return &Gateway{cfg: c, providers: providers, firebase: firebase, replay: replay, record: record,
+	store, _ := replay.(browserStore)
+	if len(c.Profiles) > 0 && store == nil {
+		return nil, errors.New("missing issuance store")
+	}
+	return &Gateway{browser: store, slots: make(chan struct{}, 128), cfg: c, providers: providers, firebase: firebase, replay: replay, record: record,
 		ops: out, instance: hex.EncodeToString(id[:]), now: time.Now}, nil
 }
 
@@ -73,19 +81,6 @@ func (g *Gateway) emit(event string, status int, code, app, aud string, inactive
 		g.record(ev)
 	}
 	return ev
-}
-
-func (g *Gateway) consume(ctx context.Context, id string) string {
-	code := g.replay.Consume(ctx, id)
-	result := "success"
-	switch code {
-	case "TOKEN_NOT_AVAILABLE":
-		result = "denied"
-	case "REPLAY_STORE_UNAVAILABLE":
-		result = "error"
-	}
-	g.Operation("token.consume", result, nil)
-	return code
 }
 
 type limiter struct {
@@ -134,7 +129,26 @@ func responseError(w http.ResponseWriter, status int, code string) {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route := g.cfg.Server.Subpath + "/api/v1/"
+	challenge := g.cfg.Server.Subpath + "/challenge/"
+	if len(g.cfg.Profiles) > 0 && (strings.HasPrefix(r.URL.Path, challenge) || strings.HasPrefix(r.URL.Path, route)) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.RawPath != "" {
+			responseError(w, 400, "INVALID_REQUEST")
+			return
+		}
+		select {
+		case g.slots <- struct{}{}:
+			defer func() { <-g.slots }()
+		default:
+			responseError(w, 503, "BUSY")
+			return
+		}
+	}
 	switch {
+	case len(g.cfg.Profiles) > 0 && strings.HasPrefix(r.URL.Path, challenge):
+		g.challenge(w, r, strings.TrimPrefix(r.URL.Path, challenge))
+	case len(g.cfg.Profiles) > 0 && strings.HasPrefix(r.URL.Path, route+"authorize/"):
+		g.document(w, r, strings.TrimPrefix(r.URL.Path, route+"authorize/"))
 	case r.URL.Path == route+"exchange":
 		g.exchange(w, r)
 	case r.URL.Path == route+"verify" || len(r.URL.Path) > len(route+"verify") && r.URL.Path[:len(route+"verify/")] == route+"verify/":
@@ -144,6 +158,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == g.cfg.ReadyPath:
 		if g.cfg.standby {
 			respond(w, 200, map[string]string{"status": "ready", "mode": "standby"})
+			return
+		}
+		if len(g.cfg.Profiles) > 0 && !g.cfg.allSingleUse && !g.replay.Available() {
+			g.Operation("readiness", "degraded", map[string]any{"redisAvailable": false})
+			respond(w, 200, map[string]string{"status": "degraded", "mode": "active"})
 			return
 		}
 		if g.cfg.allSingleUse && !g.replay.Available() {

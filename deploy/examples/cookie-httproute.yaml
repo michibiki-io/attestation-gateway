@@ -1,0 +1,110 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: contact
+spec:
+  parentRefs:
+  - name: public
+    sectionName: https
+  hostnames:
+  - www.example.com
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /attestation/challenge/contact
+      method: GET
+    filters: []
+    backendRefs:
+    - name: attestation-gateway
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /attestation/challenge/contact/bootstrap.js
+      method: GET
+    filters: []
+    backendRefs:
+    - name: attestation-gateway
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /attestation/challenge/contact/complete
+      method: POST
+    filters: []
+    backendRefs:
+    - name: attestation-gateway
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /contact/
+      method: GET
+    filters:
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: clean
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: document
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: remove
+    backendRefs:
+    - name: forms
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /api/v1/validate
+      method: POST
+    filters:
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: clean
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: validate
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: remove
+    backendRefs:
+    - name: forms
+      port: 80
+  - matches:
+    - path:
+        type: Exact
+        value: /api/v1/sendmail
+      method: POST
+    filters:
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: clean
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: sendmail
+    - type: ExtensionRef
+      extensionRef:
+        group: traefik.io
+        kind: Middleware
+        name: remove
+    backendRefs:
+    - name: forms
+      port: 80
